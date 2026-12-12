@@ -1,4 +1,4 @@
-import {relativePose,swingStrength} from './motion.js';
+import {relativePose,swingStrength,postureOk} from './motion.js';
 const $=id=>document.getElementById(id);
 let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,armed=true,poseBusy=false,pending=null,lastPose=0,orientationCount=0,motionCount=0,stats={acceleration:0,rotation:0},lastData=0;
 const msg=t=>$('message').textContent=t;
@@ -12,7 +12,7 @@ setInterval(async()=>{if(!session||!pending||poseBusy||performance.now()-lastPos
 for(const el of document.querySelectorAll('[data-aim]'))el.onclick=()=>{aim=Number(el.dataset.aim);queuePose(aim,aim*40,'touch');document.querySelectorAll('[data-aim]').forEach(x=>x.classList.toggle('selected',x===el));msg('Position demandée : '+el.textContent);};
 async function hit(power=.65){if(!session)return;if(performance.now()-last<220){msg('Patiente entre deux frappes');return;}last=performance.now();try{const d=await post('/api/swing',{token:session.token,aim,power});msg(labels[d.reason]||'Commande reçue');}catch(e){msg(e.message+' — recharge la page si nécessaire');}}
 $('hit').onclick=()=>hit();
-function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation reçue : attends les capteurs.';return;}neutral={...current};aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée. Petits gestes du poignet.';}
+function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation reçue : attends les capteurs.';return;}if(!postureOk(current)){neutral=null;$('motionStatus').textContent='Pointe le haut du téléphone vers la TV, écran vers le ciel, puis Recentrer.';return;}neutral={...current};aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée. Petits gestes du poignet.';}
 $('calibrate').onclick=calibrate;
 function onOrientation(e){if(!Number.isFinite(e.beta)||!Number.isFinite(e.gamma))return;orientationCount++;lastData=Date.now();current={beta:e.beta,gamma:e.gamma};if(!neutral){calibrate();return;}const p=relativePose(neutral,current);if(p){aim=p.aim;queuePose(p.position,p.angle,'motion');}}
 function onMotion(e){motionCount++;lastData=Date.now();stats=swingStrength(e);if(stats.quiet)armed=true;if(stats.active&&armed&&neutral){armed=false;hit(stats.power);}}

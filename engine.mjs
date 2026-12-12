@@ -5,7 +5,8 @@ export function reset(g){const {players,mode,aiSlot}=g;Object.assign(g,newGame()
 export function record(g,i,kind,reason){g.inputs[i]={seq:++g.inputSeq,kind,reason};}
 export function pose(g,i,position,angle=0,source='touch'){
  if(![0,1].includes(i)||!g.players[i]||i===g.aiSlot||!Number.isFinite(position)||!Number.isFinite(angle))return false;
- g.targets[i]=H/2+clamp(position,-1,1)*(H/2-55);
+ // C3 : seule une pose « motion » pilote la raquette ; un bouton tactile règle la visée et garde le suivi automatique de la balle.
+ g.targets[i]=source==='motion'?H/2+clamp(position,-1,1)*(H/2-55):null;
  g.poses[i]={position:clamp(position,-1,1),angle:clamp(angle,-90,90),source:source==='motion'?'motion':'touch'};
  record(g,i,'pose','accepted');return true;
 }

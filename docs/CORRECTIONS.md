@@ -6,3 +6,13 @@ Une ligne par correction : identifiant, constat réel, correction, test de non-r
 |---|---|---|---|
 | C1 | L'écran affichait d'abord les adresses Tailscale (100.66.x), VirtualBox (192.168.56.1), puis le Wi-Fi (192.168.1.242), puis WSL : un joueur risque de taper la mauvaise. | `server.mjs` : l'adresse de la route par défaut (socket UDP `connect`, aucun paquet émis) passe en tête ; les autres restent listées. | `tests/recette.test.mjs` C1 |
 | C2 | `GET /favicon.ico` → 404, seule erreur de la console Chrome sur `/` et `/controller`. | Réponse 204. | `tests/recette.test.mjs` C2 |
+
+## Recette v0.2.0 (branche `claude/recette-v0.2.0`, base `chatgpt/v0.2.0-raquette` 461f794)
+
+| ID | Constat réel (12/12/2026) | Correction | Test |
+|---|---|---|---|
+| C3 | Mode tactile : un seul appui sur un bouton de visée fige la raquette sur une des trois positions fixes (y = 55, 270 ou 485, portée ±75), ce qui laisse des zones mortes ; le suivi automatique de la balle est perdu jusqu'à la remise à zéro. Simulation solo de 60 s : **0-7, 14 « hors de portée », 1 seul renvoi**. | `engine.mjs` : seule une pose `motion` fixe la cible de la raquette ; une pose `touch` règle la visée (angle) et garde le suivi automatique. Le test de ChatGPT sur `pose()` passe donc en source `motion`. | `tests/recette-v0.2.0.test.mjs` C3 ; même simulation après correction : **27 renvois, 0 « hors de portée »** |
+| C4 | `relativePose` lit beta et gamma (angles d'Euler). Téléphone tenu vertical (beta ≈ 90°), gamma et alpha se confondent (blocage de cardan) : centrage instable. | `motion.js` : `postureOk` ; le centrage n'est accepté que téléphone pointé vers la TV (\|beta\| ≤ 65°), avec une consigne affichée sinon. | C4 (non validé sur téléphone réel) |
+| C5 | La TV utilisait `alert()` en cas d'erreur sur « Entraînement solo » : la fenêtre bloque l'écran plein écran. | Message dans la zone d'aide. | C5 |
+| C6 | En solo, la 2e manette recevait « Deux joueurs déjà inscrits », ce qui est faux. | « Entraînement solo : une seule manette ». | C6 |
+| C7 | En HTTPS, l'écran du PC (`https://localhost`) afficherait une alerte de certificat sur la TV. | En HTTPS, `server.mjs` sert aussi l'écran en HTTP sur 127.0.0.1, au port suivant (8081). Ce port n'est joignable que depuis le PC. | Essai manuel : écoute 127.0.0.1:8444 seulement, `/api/host` renvoie bien `https://192.168.1.242:8443/controller`, aucune erreur dans Chrome |
