@@ -1,0 +1,50 @@
+
+> tennis-party@0.1.0 test
+> node --test
+
+TAP version 13
+# Subtest: waiting until two players
+ok 1 - waiting until two players
+  ---
+  duration_ms: 0.646584
+  type: 'test'
+  ...
+# Subtest: only server serves, valid return and debounce
+ok 2 - only server serves, valid return and debounce
+  ---
+  duration_ms: 0.19888
+  type: 'test'
+  ...
+# Subtest: miss awards point and changes service
+ok 3 - miss awards point and changes service
+  ---
+  duration_ms: 0.640715
+  type: 'test'
+  ...
+# Subtest: two point lead required
+ok 4 - two point lead required
+  ---
+  duration_ms: 0.214924
+  type: 'test'
+  ...
+# Subtest: out of range swing cannot return
+ok 5 - out of range swing cannot return
+  ---
+  duration_ms: 0.228254
+  type: 'test'
+  ...
+# Subtest: HTTP: health, screens, PIN, two slots, auth, SSE, reset
+ok 6 - HTTP: health, screens, PIN, two slots, auth, SSE, reset
+  ---
+  duration_ms: 62.546671
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 204.777091
