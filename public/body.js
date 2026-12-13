@@ -15,7 +15,7 @@ export function bodyAxis(x,cal,dead=.08){
  if(!cal||!Number.isFinite(x))return null;
  const d=x-cal.center,r=cal.right-cal.center;
  const v=d*r>=0?Math.abs(d/r):-Math.abs(d/(cal.left-cal.center));
- return Math.sign(v)*clamp((Math.abs(v)-dead)/(1-dead),0,1);
+ return Math.abs(v)<=dead?0:Math.sign(v)*clamp((Math.abs(v)-dead)/(1-dead),0,1);
 }
 export function createBodyTracker({tauMs=45,maxGapMs=350}={}){
  let cal=null,last=null,t0=null;
