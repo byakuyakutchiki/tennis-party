@@ -1,4 +1,6 @@
 import {joinLink} from './join.js';
+import {drawCourt,drawNet,drawAvatar,drawBall} from './avatar.js';
+const strokes=[null,null];
 const $=id=>document.getElementById(id);const c=$('court'),ctx=c.getContext('2d');let state=null,host=null;
 let visual=[null,null],lastFrame=null;
 function smoothPose(i,y,angle,dt){const prev=visual[i];if(!prev||prev.player!==state.players[i])return visual[i]={y,angle,player:state.players[i]};const a=1-Math.exp(-dt/18);prev.y+=a*(y-prev.y);prev.angle+=a*(angle-prev.angle);return prev;}
@@ -8,7 +10,19 @@ const es=new EventSource('/api/events');es.onmessage=e=>{state=JSON.parse(e.data
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(e=>$('hint').textContent=e.message);for(const [id,clear] of [['reset',false],['clear',true]])$(id).onclick=()=>{if(host)post('/api/reset',{admin:host.admin,clear}).catch(e=>$('hint').textContent=e.message);};
 for(const [id,mode] of [['solo','solo'],['multi','multi']])$(id).onclick=()=>{if(host)post('/api/reset',{admin:host.admin,mode}).catch(e=>$('hint').textContent=e.message);};
 for(const mode of ['assist','tilt'])$(mode).onclick=()=>{if(host)post('/api/placement',{admin:host.admin,mode}).catch(e=>$('hint').textContent=e.message);};
-function draw(now=performance.now()){const dt=lastFrame===null?16:Math.max(0,Math.min(100,now-lastFrame));lastFrame=now;ctx.fillStyle='#153e34';ctx.fillRect(0,0,960,540);ctx.fillStyle='#266950';ctx.fillRect(60,40,840,460);ctx.strokeStyle='#e7f3d9';ctx.lineWidth=3;ctx.strokeRect(60,40,840,460);ctx.strokeRect(210,115,540,310);ctx.beginPath();ctx.moveTo(480,40);ctx.lineTo(480,500);ctx.moveTo(210,270);ctx.lineTo(750,270);ctx.stroke();ctx.fillStyle='#122f2b';ctx.fillRect(477,32,6,476);
-if(state){for(let i=0;i<2;i++){const x=i===0?100:860,p=smoothPose(i,state.paddles[i],state.poses[i]?.angle??0,dt),y=p.y;ctx.fillStyle=i===0?'#62c6ff':'#ffb56b';ctx.globalAlpha=.13;ctx.fillRect(x-115,y-75,230,150);ctx.globalAlpha=1;ctx.save();ctx.translate(x,y);ctx.rotate(p.angle*Math.PI/180);ctx.beginPath();ctx.roundRect(-9,-48,18,96,9);ctx.fill();ctx.restore();}const b=state.ball;ctx.fillStyle='#d9ff65';ctx.beginPath();ctx.arc(b.x,b.y,10,0,Math.PI*2);ctx.fill();}requestAnimationFrame(draw);}draw();
+function draw(now=performance.now()){
+ const dt=lastFrame===null?16:Math.max(0,Math.min(100,now-lastFrame));lastFrame=now;drawCourt(ctx);
+ if(state){
+  const players=state.players.map((name,i)=>{
+   const previous=visual[i]?.y??state.paddles[i],p=smoothPose(i,state.paddles[i],state.poses[i]?.angle??0,dt);
+   const event=state.strokes?.[i];if(!event)strokes[i]=null;else if(strokes[i]?.at!==event.at)strokes[i]={at:event.at,local:now,kind:event.kind};
+   const cue=i!==state.aiSlot&&state.mode==='solo'&&state.placement==='camera'&&state.bodyTracking?state.bodyCue:null;
+   return {i,lateral:p.y,angle:p.angle,hand:cue?.hand??'right',cameraArm:cue?.arm??null,strokeAge:strokes[i]?now-strokes[i].local:Infinity,walk:Math.max(-1,Math.min(1,(p.y-previous)/Math.max(1,dt))),shirt:i===0?'#42a8d7':'#e69a54',skin:i===0?'#b9825c':'#e1bb92',hair:i===0?'#222b35':'#51392d',name};
+  });
+  if(players[1].name)drawAvatar(ctx,players[1]);if(state.ball.x>=480)drawBall(ctx,state.ball);drawNet(ctx);
+  if(state.ball.x<480)drawBall(ctx,state.ball);if(players[0].name)drawAvatar(ctx,players[0]);
+ }else drawNet(ctx);
+ requestAnimationFrame(draw);
+}draw();
 // Q1 : QR code de la première adresse (Wi-Fi réel, C1), fond blanc et marge de 4 modules pour la lecture depuis le canapé.
 function drawQr(text){const q=qrcode(0,'M');q.addData(text);q.make();const n=q.getModuleCount(),cell=Math.max(4,Math.floor(240/(n+8))),k=$('qr'),x=k.getContext('2d');k.width=k.height=(n+8)*cell;x.fillStyle='#fff';x.fillRect(0,0,k.width,k.height);x.fillStyle='#000';for(let r=0;r<n;r++)for(let col=0;col<n;col++)if(q.isDark(r,col))x.fillRect((col+4)*cell,(r+4)*cell,cell,cell);}
