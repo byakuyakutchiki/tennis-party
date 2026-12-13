@@ -32,3 +32,8 @@ test('strike replay: reference fires on a single spike, candidate needs a sustai
  const long={events:[m(0,0),m(16,20),m(33,20),m(50,20),m(66,0),mk(16,'envoi'),mk(30,'return')].sort((a,b)=>a.t-b.t)};
  assert.deepEqual(envois(long),[{t:16,reason:'return'}]);const c=comparer(long);assert.equal(c.envoiRetrouve,1);assert.deepEqual(c.gardes,[34]);assert.equal(c.validesPerdus,0);
 });
+test('camera page may only reach this server (MediaPipe usage log to Google is blocked by CSP)',async t=>{
+ const app=createApp({pin:'123456'});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const r=await fetch('http://127.0.0.1:'+app.server.address().port+'/camera');const csp=r.headers.get('content-security-policy');
+ assert.match(csp,/connect-src 'self'/);assert.match(csp,/default-src 'self'/);assert.doesNotMatch(csp,/googleapis|\*/);
+});

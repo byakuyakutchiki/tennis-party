@@ -15,16 +15,17 @@ RÉPOND À: 0021-G, 0022-G
 | # | Contrôle | Résultat |
 |---|---|---|
 | 1 | `npm test` sur 45921ac | PASS 46/46 en local ; CI 45921ac verte (run 49135368612) |
-| 2 | `npm test` après recette | PASS 51/51 (5 tests ajoutés). CI : voir le commit |
+| 2 | `npm test` après recette | PASS 52/52 (6 tests ajoutés). CI : voir le commit |
 | 3 | Non-régression G1 : rejeu des 16 segments du matin | **Identique à 0020-C** : 0 saut, amplitude 98 %, retard 33 ms (max 50), enveloppe 1 % |
 | 4 | G1 sur les 22 segments de l'après-midi | 0 saut, amplitude 98–99 %, retard 33 ms, enveloppe 1 % |
 | 5 | Réseau réel : aller-retour `/api/swing` téléphone → PC → téléphone, mesuré par les marqueurs (191 frappes) | p50 **23–27 ms**, p95 **45–47 ms**, max 74 ms |
 | 6 | Chrome sans écran, serveur isolé, TV + manette (synthétique) | Aucune erreur JS ; **aucune requête externe** ; boutons « Placement assisté » et « Ancien contrôle » effectifs ; pose → TV p50 2 ms et p95 5 ms en local ; **0 réponse 429 sur 226 poses** avec la garde à 25 ms ; REC écrit et relu (401/401) avec le détecteur candidat actif ; panneau caméra : l'iframe se charge, puis échoue proprement sans les ressources MediaPipe (« Caméra indisponible… », l'état revient à l'arrêt) |
-| 7 | FPS de la TV | NON MESURÉ : l'onglet sans écran est mis en veille par Chrome. À mesurer avec la caméra (point 11) |
+| 7 | FPS de la TV | Voir le point 12 (fenêtre visible) |
 | 8 | Placement assisté, 3000 balles synthétiques par joueur (`scripts/simuler-placement.mjs`) | J1 et J2 **à portée 100 %** ; écart à l'arrivée médian 2–3 px, p95 20 px. Par rapport à l'ancien suivi automatique de la balle : **course divisée par 2** (152 contre 305 px par balle) et **demi-tours divisés par 8** (0,10 contre 0,87 par balle). La raquette va droit au point d'arrivée, sans singer la balle |
 | 9 | Gauche/droite J1/J2 | Correct pour une vue de dessus : droite du joueur = bas de l'écran pour J1, haut pour J2 (tests existants et simulation). Voir le risque R1 |
 | 10 | Détecteur G2 candidat, rejoué sur le corpus (`scripts/rejouer-frappe.mjs`) | Voir la section suivante : **non retenu** |
-| 11 | Caméra en conditions réelles : latence, inférences/s, coût FPS, calibration, 10 pas G/D, poignet seul, sortie du cadre | **NON TESTÉ.** Une webcam est présente (« USB2.0 HD UVC WebCam ») ; je ne l'ai **pas allumée**. Les ressources MediaPipe ne sont pas installées : le téléchargement attend l'accord de Ludovic (voir la section Ressources) |
+| 11 | Caméra **réelle** : calibration, 10 pas G/D, poignet seul, sortie du cadre, main dominante | **NON TESTÉ.** Une webcam est présente (« USB2.0 HD UVC WebCam ») ; elle n'a **pas été allumée**, à la demande de Ludovic |
+| 12 | Chaîne caméra complète avec la **caméra simulée de Chrome** (`--use-fake-device-for-media-stream`, la webcam n'est pas utilisée), sur un serveur isolé, en Chrome sans écran avec fenêtres visibles | Voir la section « Mesures caméra simulée ». L'image simulée ne contient pas de personne : ce point mesure le coût et la sécurité, pas la qualité du suivi |
 
 ## G2 candidat contre la référence G1, sur les gestes réels
 
@@ -83,9 +84,14 @@ Validation de l'outil : la référence rejouée retrouve **191/192** marqueurs �
 - **R3 – sélecteur de détecteur sur le téléphone :** il ajoute un choix pour Ludovic. Je propose de le masquer pour son prochain essai : « un seul choix recommandé ».
 - **Ma recommandation pour le prochain essai de Ludovic** (après 0024-G) : solo, **placement assisté**, **détecteur G1**, caméra hors jeu. Il juge la fluidité et le sens ; si c'est bon, **P0**.
 
-## Ressources MediaPipe (en attente de l'accord de Ludovic)
+## Ressources MediaPipe (installées après l'accord de Ludovic)
 
-Je propose de télécharger trois choses, sans rien publier ni envoyer vers l'extérieur :
+**Complément :** installées et vérifiées (détail et SHA256 dans `docs/VISION-LOCALE.md`) :
+- archive npm identique au registre (sha512) ;
+- modèle identique à Google (md5) ;
+- 6 fichiers dans `local-vision/`, hors Git.
+
+Proposition initiale, pour mémoire :
 
 - **Paquet `@mediapipe/tasks-vision@1.2.3`**, version stable publiée le 11/11/2026 (la 1.4.0 n'a que deux jours) :
   - licence Apache-2.0 ;
@@ -99,9 +105,28 @@ Ensuite, deux mesures en deux temps :
 - **Sans Ludovic, avec la caméra simulée de Chrome :** coût d'inférence, inférences/s, FPS de la TV, absence de requête externe.
 - **Avec la webcam, essai court :** seulement avec l'accord de Ludovic.
 
+## Mesures caméra simulée (CPU, Chrome sans écran, 12 s par phase)
+
+| Configuration | FPS de la TV | Image p95 | Images > 33 ms | Inférence p50 / p95 | Inférences/s |
+|---|---|---|---|---|---|
+| Sans caméra | **60** | 16,8 ms | 0 | – | – |
+| **Panneau intégré** (iframe dans la TV) | **50,4** | 33,4 ms | **27** | 17 / 21 ms | 52 |
+| **Fenêtre séparée** `/camera` | **60** | 16,8 ms | 0 | 19 / 22 ms | 50 |
+
+- **R2 est confirmé.** Le panneau intégré calcule sur le fil d'exécution de la TV et lui coûte environ 10 FPS, avec des saccades. La fenêtre séparée tourne dans un autre processus et n'a aucun effet. Il faut donc, au choix :
+  - passer l'inférence dans un **worker** ;
+  - ou retirer le panneau et garder la fenêtre séparée. Mais sur un seul écran, cette fenêtre doit rester visible, sinon elle se met en veille.
+  - C'est à toi de trancher dans 0024-G. Je n'ai rien modifié, puisque la caméra n'entre pas dans le prochain essai.
+- **Le budget est tenu :** environ 50 inférences par seconde et 22 ms au p95 sur le processeur, pour un objectif de 25/s ou plus.
+- **C14 (nouveau) :** MediaPipe contient un **journal d'usage envoyé à Google** (`odml.pa.googleapis.com/v1/log`), toutes les 60 s et à l'arrêt, sans option pour le désactiver.
+  - Pendant l'essai (plus de 60 s, puis arrêt), l'envoi a bien été tenté et **refusé par la CSP** que j'ai ajoutée à `/camera`.
+  - Bilan : **0 requête externe**.
+- **Arrêt :** les pistes vidéo sont libérées, l'iframe est retirée à la fermeture du panneau, et aucune erreur JS n'apparaît.
+- **Encore non mesurés :** la latence de bout en bout (acquisition → TV) et la qualité du suivi du bassin. Ils demandent la webcam réelle et une personne devant.
+
 ## Fichiers
 
-- **Modifiés :** `public/body.js`, `public/camera.js`, `server.mjs`, `docs/CORRECTIONS.md`.
+- **Modifiés :** `public/body.js`, `public/camera.js`, `server.mjs` (C13, C14), `docs/CORRECTIONS.md`. **Ajouté :** `docs/VISION-LOCALE.md`.
 - **Ajoutés :** `tests/recette-g1b.test.mjs`, `scripts/rejouer-frappe.mjs`, `scripts/simuler-placement.mjs`.
 
 Rien n'est fusionné sur `main`, et le serveur de Ludovic n'a pas été redéployé. **À toi pour 0024-G.**

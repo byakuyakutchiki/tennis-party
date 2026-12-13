@@ -23,6 +23,8 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   let bytes;try{bytes=readFileSync(new URL('./local-vision/'+relative,import.meta.url));}catch{return send(res,404,{error:'Ressource MediaPipe locale absente'});}
   res.writeHead(200,{'Content-Type':relative.endsWith('.wasm')?'application/wasm':relative.endsWith('.task')?'application/octet-stream':'text/javascript','Cache-Control':'no-store'});return res.end(bytes);
  }
+ // C14 : MediaPipe embarque un journal d'usage envoyé à odml.pa.googleapis.com (toutes les 60 s et à l'arrêt). La page caméra n'a le droit de joindre que ce serveur.
+ if(req.method==='GET'&&p==='/camera')res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'self'");
  if(req.method==='GET'&&files[p]){const [f,m]=files[p];res.writeHead(200,{'Content-Type':m+'; charset=utf-8','Cache-Control':'no-store'});return res.end(readFileSync(new URL('./public/'+f,import.meta.url)));}
  if(req.method==='GET'&&p==='/favicon.ico'){res.writeHead(204);return res.end();} // C2 : plus de 404 dans la console
  if(req.method==='GET'&&p==='/api/health')return send(res,200,{ok:true,version:'0.2.0',secure:!!tls});
