@@ -5,3 +5,4 @@ node_modules/
 *.pfx
 *.log
 captures/
+local-vision/
