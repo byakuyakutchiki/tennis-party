@@ -48,3 +48,17 @@ Le script ne sort que des agrégats et des indicateurs par frappe ; les séries 
   - déplacement du bassin (image) ;
   - pic gyroscopique et son avance sur l'arrivée ;
   - écart balle–raquette.
+
+## Garde-fous de collecte (0030-G)
+
+- **Démarrage :** il est abandonné, et la trace refermée, si la caméra s'arrête pendant le recalage d'horloge ou l'ouverture de la trace.
+- **Arrêt :** le dernier segment corps est envoyé et confirmé avant la fermeture de la trace. La fenêtre caméra affiche le bilan réel (« corps N segments confirmés, jeu M fichiers ») ou « ⚠ Arrêt incomplet ».
+- **Bail :** la fenêtre caméra donne un signe de vie toutes les 5 s. Sans signe de vie pendant 15 s, le serveur ferme la trace ; à la fermeture de la page, un `sendBeacon` la ferme aussi.
+- **Échec d'écriture :** les données restent en mémoire pour l'essai suivant, avec « ⚠ » sur la TV et une erreur au retour de l'arrêt. L'enregistrement refuse de démarrer à partir de 990 fichiers.
+- **Téléphone :** l'horloge du PC (±ms) est affichée pendant REC, ou « ⚠ horloge PC absente ». La TV marque chaque segment « ⏱ synchro » ou « ⚠ non synchro ». L'audit exclut les segments non synchronisés et les compte.
+- **Une séance = un dossier** (`CAPTURES_DIR`) et un seul serveur. Ne pas recharger les pages pendant REC : les horloges repartiraient de zéro.
+- **Ordre d'arrêt :**
+  1. REC téléphone (attendre « en attente » vide) ;
+  2. REC caméra (attendre le bilan) ;
+  3. « Arrêter » la caméra ;
+  4. arrêter le serveur.

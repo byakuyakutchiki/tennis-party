@@ -65,15 +65,41 @@ test('server: time, host-only body capture without duplicate, game trace written
  assert.ok(d.samples.length>=2);assert.deepEqual(d.events.map(e=>e.kind),['pose','swing']);assert.equal(d.events[0].at,1234.5);assert.equal(d.events[1].reason,'serve');
  assert.equal(readdirSync(dir).filter(f=>f.startsWith('body-')).length,1);
 });
-test('audit: phone, body and game aligned on server time; latency and sync check recovered',()=>{
- // Téléphone : horloge locale = serveur − 1000 ; frappe envoyée à 500 local (= 1500 serveur), arrivée 1508.
- const ph={label:'play',clock:{origin:0,offset:1000,rtt:16},events:[{kind:'marker',t:0,marker:'start'},{kind:'motion',t:400,rotation:{alpha:300,beta:0,gamma:0}},{kind:'marker',t:500,marker:'swing',info:'envoi'},{kind:'motion',t:520,rotation:{alpha:100,beta:0,gamma:0}}]};
- // Caméra : horloge locale = serveur + 200 ; images de 700 à 1800 serveur.
- const fr=[];for(let ts=700;ts<=1800;ts+=33){const f=frame(ts+200,lm(),wl());fr.push(f);}
+test('audit: phone, body and game aligned on server time; 1–1 pairing with label; refused kept; latency recovered',()=>{
+ // Téléphone : horloge locale = serveur − 1000 ; frappe envoyée à 500 local (= 1500 serveur), arrivée 1508 ; puis un refus.
+ const ph={label:'forehand',clock:{origin:0,offset:1000,rtt:16},events:[{kind:'marker',t:0,marker:'start'},{kind:'motion',t:400,rotation:{alpha:300,beta:0,gamma:0}},{kind:'marker',t:500,marker:'swing',info:'envoi'},{kind:'motion',t:520,rotation:{alpha:100,beta:0,gamma:0}},{kind:'marker',t:900,marker:'swing',info:'envoi'}]};
+ const fr=[];for(let ts=700;ts<=2400;ts+=33)fr.push(frame(ts+200,lm(),wl()));
  const bo={kind:'body',hand:'right',clock:{origin:0,offset:-200,rtt:1},frames:fr,markers:[]};
- const ga={kind:'game',samples:[{t:1000,b:[100,300,-400,0],p:[290,270]},{t:1508,b:[100,300,400,0],p:[290,270]}],events:[{t:1450,kind:'pose',slot:0,at:430},{t:1300,kind:'body',at:1450},{t:1508,kind:'swing',slot:0,reason:'return'}]};
- const a=auditer(charger([{name:'play-20261213-200000-aaaa.json',data:ph},{name:'body-20261213-200000-bbbb.json',data:bo},{name:'game-20261213-200000-cccc.json',data:ga}]));
- assert.equal(a.controleSynchro.envoiVersArriveeMs.p50,8);assert.equal(a.controleSynchro.negatifs,0);
+ const ga={kind:'game',samples:[{t:1000,b:[100,300,-400,0],p:[290,270]},{t:1508,b:[100,300,400,0],p:[290,270]}],events:[{t:1450,kind:'pose',slot:0,at:430},{t:1300,kind:'body',at:1450},{t:1508,kind:'swing',slot:0,reason:'return'},{t:1910,kind:'swing',slot:0,reason:'too_far'}]};
+ const files=[{name:'play-20261213-200000-aaaa.json',data:{...ph,label:'play',clock:undefined}},{name:'forehand-20261213-200000-aaaa.json',data:ph},{name:'body-20261213-200000-bbbb.json',data:bo},{name:'game-20261213-200000-cccc.json',data:ga}];
+ const a=auditer(charger(files));
+ assert.equal(a.inventaire.segmentsTelephoneNonSynchroExclus,1);
+ assert.equal(a.controleSynchro.apparies,2);assert.equal(a.controleSynchro.envoiVersArriveeMs.min,8);assert.equal(a.controleSynchro.envoiVersArriveeMs.max,10);assert.equal(a.controleSynchro.negatifs,0);
  assert.equal(a.latenceJusquAuServeurMs.pose.p50,20);assert.equal(a.latenceJusquAuServeurMs.corps.p50,50);
- assert.equal(a.frappes.acceptees,1);const c=a.frappes.detail[0];assert.equal(c.picGyroDegS,300);assert.equal(c.picGyroAvantArriveeMs,108);assert.equal(c.balleRaquettePx,10);assert.ok(c.images>20);
+ const [g1,g2]=a.gestes.detail;assert.equal(g1.label,'forehand');assert.equal(g1.acceptee,true);assert.equal(g2.resultat,'too_far');assert.equal(g2.acceptee,false);
+ assert.equal(g1.picGyroDegS,300);assert.equal(g1.picGyroAvantArriveeMs,108);assert.equal(g1.balleRaquettePxTickProche,10);assert.equal(a.gestes.parEtiquette.forehand.refuses,1);
+});
+test('audit: ambiguous pairing excluded, shoulder rotation unwrapped across ±180°, coverage counts gaps',async()=>{
+ const {couverture,intersection}=await import('../scripts/audit-synchro.mjs');
+ assert.deepEqual(couverture([0,50,100,400,450],100),[[0,100],[400,450]]);assert.deepEqual(intersection([[0,100],[400,450]],[[50,420]]),[[50,100],[400,420]]);
+ const ph={label:'backhand',clock:{origin:0,offset:0,rtt:2},events:[{kind:'marker',t:1000,marker:'swing',info:'envoi'}]};
+ const ga={kind:'game',samples:[],events:[{t:1010,kind:'swing',slot:0,reason:'return'},{t:1020,kind:'swing',slot:0,reason:'cooldown'}]};
+ assert.equal(auditer(charger([{name:'backhand-20261213-200000-aaaa.json',data:ph},{name:'game-20261213-200000-cccc.json',data:ga}])).controleSynchro.ambigusExclus,1);
+ // Épaules : yaw de 175° à −175° = rotation de +10°, pas −350°.
+ const w=deg=>{const a=Array.from({length:33},()=>({x:0,y:0,z:0}));const r=deg*Math.PI/180;a[11]={x:0,y:0,z:0};a[12]={x:Math.cos(r)*.4,y:0,z:Math.sin(r)*.4};return a;};
+ const fr=[frame(300,lm(),w(175)),frame(600,lm(),w(-175))];const bo={kind:'body',hand:'right',clock:{origin:0,offset:0,rtt:1},frames:fr,markers:[]};
+ const ph2={label:'forehand',clock:{origin:0,offset:0,rtt:2},events:[{kind:'marker',t:990,marker:'swing',info:'envoi'}]};
+ const a=auditer(charger([{name:'forehand-20261213-200000-aaaa.json',data:ph2},{name:'body-20261213-200000-bbbb.json',data:bo},{name:'game-20261213-200000-cccc.json',data:{kind:'game',samples:[],events:[{t:1000,kind:'swing',slot:0,reason:'return'}]}}]));
+ assert.equal(a.gestes.detail[0].rotationTroncPreparationDeg,10);
+});
+test('server: game trace closes itself without heartbeat from the camera window, and reports the files written',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'synchro-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const url='http://localhost:'+app.server.address().port,post=(p,d)=>fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+ const host=await (await fetch(url+'/api/host')).json();await post('/api/trace',{admin:host.admin,on:true});await new Promise(r=>setTimeout(r,100));
+ const off=await (await post('/api/trace',{admin:host.admin,on:false})).json();assert.equal(off.files,1);assert.equal(off.error,null);
+ // Bail : on simule 16 s sans signe de vie.
+ await post('/api/trace',{admin:host.admin,on:true});const realNow=performance.now.bind(performance);const t0=realNow();
+ performance.now=()=>realNow()+16000;try{await new Promise(r=>setTimeout(r,80));}finally{performance.now=realNow;}
+ assert.equal(app.g.traceOn,false);
 });

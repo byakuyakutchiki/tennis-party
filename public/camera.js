@@ -9,12 +9,23 @@ const sync=createClockSync({fetchTime:fetchServerTime});
 const rec=createBodyRecorder({send:body=>post('/api/body-capture',body),timebase:()=>sync.get(),meta:()=>({hand:$('hand').value,calibration:refs.cal??null}),
  render:r=>{$('recStatus').textContent=(r.on?'● REC articulations : '+r.current+' images en cours':'Enregistrement arrêté.')+' · écrits sur le PC : '+r.sent+' segments, '+r.frames+' images'+(r.queue?' · en attente '+r.queue:'')+(r.error?' · ⚠ '+r.error:'');}});
 let recBusy=false;
-async function recStart(){if(rec.state().on||!active||recBusy)return;recBusy=true;try{const c=await sync.sync();if(!c)throw Error('horloge du PC indisponible');await post('/api/trace',{on:true});rec.start();$('rec').textContent='■ Arrêter l’enregistrement';}catch(e){status('Enregistrement impossible : '+e.message);}finally{recBusy=false;}}
-async function recStop(){if(!rec.state().on)return;rec.stop();$('rec').textContent='● Enregistrer articulations + jeu';try{await post('/api/trace',{on:false});}catch{}}
+// Démarrage abandonné si la caméra s'arrête pendant le recalage ou l'ouverture de la trace (génération changée).
+async function recStart(){if(rec.state().on||!active||recBusy)return;recBusy=true;controls();const id=generation;let traced=false;
+ try{const c=await sync.sync();if(!c)throw Error('horloge du PC indisponible');if(id!==generation||!active)return;
+  await post('/api/trace',{on:true});traced=true;if(id!==generation||!active){await post('/api/trace',{on:false}).catch(()=>{});return;}
+  rec.start();$('rec').textContent='■ Arrêter l’enregistrement';status('Enregistrement synchronisé en cours (horloge du PC ±'+(c.rtt/2).toFixed(1)+' ms).');}
+ catch(e){if(traced)post('/api/trace',{on:false}).catch(()=>{});status('Enregistrement impossible : '+e.message);}finally{recBusy=false;controls();}}
+// Arrêt : le dernier segment corps est envoyé et confirmé avant de fermer la trace du jeu ; le bilan réel est affiché.
+async function recStop(){if(!rec.state().on)return;rec.stop();$('rec').textContent='● Enregistrer articulations + jeu';
+ for(let i=0;i<50&&(rec.state().queue.length||rec.state().busy);i++)await new Promise(r=>setTimeout(r,100));
+ const left=rec.state().queue.length;let d=null,err=null;try{d=await post('/api/trace',{on:false});}catch(e){err=e.message;}
+ status(left||err?'⚠ Arrêt incomplet : '+[left?left+' segment(s) corps non confirmé(s)':'',err??''].filter(Boolean).join(' · '):'Enregistrement arrêté : corps '+rec.state().sent+' segment(s) confirmé(s), jeu '+d.files+' fichier(s).');}
+// Bail : sans signe de vie de cette page pendant 15 s (fermeture brutale), le serveur ferme lui-même la trace du jeu.
+setInterval(()=>{if(rec.state().on)post('/api/trace',{on:true}).catch(()=>{});},5000);
 setInterval(()=>{if(rec.state().on)sync.sync();rec.tick();},10000);
 const post=async(path,data)=>{if(!host)throw Error('Hôte indisponible');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,...data}),signal:AbortSignal.timeout(2000)});const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;};
-function controls(){const fresh=active&&current&&performance.now()-current.at<250&&!calTimer;$('start').disabled=active||starting;$('stop').disabled=!active&&!starting;$('center').disabled=!fresh;$('left').disabled=!fresh||refs.center===undefined;$('right').disabled=!fresh||refs.left===undefined;$('enable').disabled=!fresh||!refs.cal||enabled;$('assist').disabled=!host;$('rec').disabled=!active||recBusy;}
-async function stop(){await recStop();generation++;clearTimeout(calTimer);calTimer=null;active=false;starting=false;const was=enabled;enabled=false;cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;model?.close();model=null;current=null;points=null;refs={};history=[];tracker.reset();if(was)try{await post('/api/placement',{mode:'assist'});}catch{}status('Caméra arrêtée.');controls();}
+function controls(){const fresh=active&&current&&performance.now()-current.at<250&&!calTimer;$('start').disabled=active||starting;$('stop').disabled=!active&&!starting;$('center').disabled=!fresh;$('left').disabled=!fresh||refs.center===undefined;$('right').disabled=!fresh||refs.left===undefined;$('enable').disabled=!fresh||!refs.cal||enabled;$('assist').disabled=!host;$('rec').disabled=!active&&!rec.state().on||recBusy;}
+async function stop(){generation++;await recStop();clearTimeout(calTimer);calTimer=null;active=false;starting=false;const was=enabled;enabled=false;cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;model?.close();model=null;current=null;points=null;refs={};history=[];tracker.reset();if(was)try{await post('/api/placement',{mode:'assist'});}catch{}status('Caméra arrêtée.');controls();}
 $('stop').onclick=stop;
 $('rec').onclick=()=>rec.state().on?recStop():recStart();
 $('start').onclick=async()=>{if(active||starting)return;starting=true;controls();const id=++generation;try{
@@ -41,4 +52,4 @@ function sample(key){const m=stableSample(history,performance.now());if(m.error)
 for(const key of ['center','left','right'])$(key).onclick=()=>{if(calTimer)return;if(enabled){enabled=false;post('/api/placement',{mode:'assist'}).catch(()=>{});}const label={center:'au centre',left:'à TA gauche',right:'à TA droite'}[key];status('Dans 3 s : reste '+label+' sans bouger.');calTimer=setTimeout(()=>{calTimer=null;if(!current||performance.now()-current.at>=250){status('Bassin non suivi : recommence cette étape.');controls();return;}if(sample(key)&&key!=='right')status('Repère '+label+' enregistré.');},3000);controls();};
 $('enable').onclick=async()=>{if(!refs.cal||!active||enabled)return;try{await post('/api/placement',{mode:'camera'});enabled=true;lost=false;status('Placement caméra actif (solo).');}catch(e){status(e.message);}controls();};
 $('assist').onclick=async()=>{enabled=false;try{await post('/api/placement',{mode:'assist'});status('Placement assisté.');}catch(e){status(e.message);}controls();};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{generation++;active=false;stream?.getTracks().forEach(t=>t.stop());model?.close();});controls();
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{if(rec.state().on&&host)navigator.sendBeacon('/api/trace',new Blob([JSON.stringify({admin:host.admin,on:false})],{type:'application/json'}));generation++;active=false;stream?.getTracks().forEach(t=>t.stop());model?.close();});controls();
