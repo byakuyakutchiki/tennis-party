@@ -28,7 +28,7 @@ export function swingResult(g,i,now,aim=0,power=.5){
 }
 export function swing(g,i,now,aim=0,power=.5){return swingResult(g,i,now,aim,power).hit;}
 export function tick(g,dt,now=performance.now()){
- for(let i=0;i<2;i++){if(!g.players[i])continue;let target=g.targets[i];if(target===null&&g.phase==='playing')target=clamp(g.ball.y,55,H-55);if(target!==null){const delta=target-g.paddles[i];g.paddles[i]+=Math.sign(delta)*Math.min(Math.abs(delta),dt*490);}}
+ for(let i=0;i<2;i++){if(!g.players[i])continue;let target=g.targets[i];if(target===null&&g.phase==='playing')target=clamp(g.ball.y,55,H-55);if(target!==null){const delta=target-g.paddles[i];g.paddles[i]+=Math.sign(delta)*Math.min(Math.abs(delta),dt*(g.targets[i]===null?490:1100));}}
  if(g.aiSlot!==null&&g.phase==='ready'&&g.serve===g.aiSlot){swing(g,g.aiSlot,now,0,.4);}
  if(g.phase!=='playing')return;const b=g.ball;
  if(g.aiSlot!==null){const i=g.aiSlot,dir=i===0?1:-1;if(Math.sign(b.vx)!==dir&&Math.abs(b.x-(i===0?100:W-100))<80&&Math.abs(b.y-g.paddles[i])<=75)swing(g,i,now,.3*Math.sin(now/700),.38);}
