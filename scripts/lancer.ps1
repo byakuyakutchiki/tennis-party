@@ -17,5 +17,6 @@ if ($Https) {
   $env:TLS_KEY = "$Certs\server.key"; $env:TLS_CERT = "$Certs\server.crt"; $ecran = "http://localhost:$($Port + 1)"
 } else { Remove-Item Env:TLS_KEY, Env:TLS_CERT -ErrorAction SilentlyContinue; $ecran = "http://localhost:$Port" }
 "Commit lancé : " + (git -C $racine log --oneline -1)
-Start-Process $ecran
+# Ouvre l'écran seulement quand le serveur écoute (sinon Chrome affiche « site inaccessible »).
+Start-Job -ArgumentList $ecran { param($u) for ($i = 0; $i -lt 40; $i++) { try { Invoke-WebRequest "$u/api/health" -UseBasicParsing -TimeoutSec 1 | Out-Null; Start-Process $u; return } catch { Start-Sleep -Milliseconds 250 } } } | Out-Null
 & $Node "$racine\server.mjs"   # Ctrl+C pour arrêter
