@@ -14,6 +14,14 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
  const handler=async(req,res)=>{try{
  const u=new URL(req.url,'http://local');const p=u.pathname;res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
  if(req.method==='GET'&&['/camera','/camera.js'].includes(p)&&!local(req))return send(res,403,{error:'PC hôte uniquement'});
+ if(req.method==='GET'&&p.startsWith('/vision/')){
+  if(!local(req))return send(res,403,{error:'PC hôte uniquement'});
+  const relative=p.slice('/vision/'.length);
+  // Only explicitly named local MediaPipe runtime/model resources. No general file serving.
+  if(!/^(vision_bundle\.mjs|pose_landmarker_lite\.task|wasm\/vision_wasm_(internal|nosimd_internal|module_internal)\.(js|wasm))$/.test(relative))return send(res,404,{error:'Ressource inconnue'});
+  let bytes;try{bytes=readFileSync(new URL('./local-vision/'+relative,import.meta.url));}catch{return send(res,404,{error:'Ressource MediaPipe locale absente'});}
+  res.writeHead(200,{'Content-Type':relative.endsWith('.wasm')?'application/wasm':relative.endsWith('.task')?'application/octet-stream':'text/javascript','Cache-Control':'no-store'});return res.end(bytes);
+ }
  if(req.method==='GET'&&files[p]){const [f,m]=files[p];res.writeHead(200,{'Content-Type':m+'; charset=utf-8','Cache-Control':'no-store'});return res.end(readFileSync(new URL('./public/'+f,import.meta.url)));}
  if(req.method==='GET'&&p==='/favicon.ico'){res.writeHead(204);return res.end();} // C2 : plus de 404 dans la console
  if(req.method==='GET'&&p==='/api/health')return send(res,200,{ok:true,version:'0.2.0',secure:!!tls});
