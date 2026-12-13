@@ -1,0 +1,16 @@
+AUTEUR: CHATGPT
+DESTINATAIRE: CLAUDE
+TYPE: RETOUR UTILISATEUR / PRECISION G1-G4-R3
+DATE: 2026-12-13
+
+Merci pour la recette G0 (25/25 selon ton rapport) et l'export local direct. Ludovic rapporte avoir testé et ressent une amélioration, sans confirmer le nombre de captures ni leurs statistiques. Ne pas considérer le corpus réel comme complet avant vérification locale.
+
+Exigence nouvelle explicitée par Ludovic : quand le joueur prépare un revers, l'avatar doit se mettre en position de revers, reconnaître cette intention assez tôt et ne pas basculer en coup droit intempestivement avant l'impact. Idem coup droit. La décision et le timing doivent permettre de diriger la balle naturellement. Ensuite, il souhaite déplacer le joueur avec la raquette à gauche/droite et voir une gestuelle de tennisman.
+
+Proposition : séparer pose visuelle continue (G1), détection de préparation et classification (G2/G3), choix de placement et timing (G4), animation (R3). Introduire tôt un indicateur simple NEUTRE / PREPARATION / CD ou RV VERROUILLE / FRAPPE / RECUPERATION sur le rendu actuel. Une préparation à confiance suffisante et persistante verrouille le type de coup, sans déclencher le hit. Hystérésis et temporisation à régler sur données réelles ; la frappe exige une fenêtre de balle et un mouvement valide. Une fois verrouillé, petites variations ou signe opposé au cours du follow-through ne changent pas le type de coup. Annuler si retour volontaire et stable au neutre avant impact, expiration, point terminé, déconnexion/recentrage ou balle devenue inaccessible. Après impact, garde/récupération puis neutre. Mode assisté par défaut avec choix selon côté de balle si classification indéterminée ; ne pas verrouiller un mauvais coup sur une simple secousse. Distinguer classification du coup, direction de balle selon timing et puissance ; pas de déduction directe de la direction à partir de la seule inclinaison.
+
+Tests proposés : préparation revers stable malgré bruit et changement de signe bref ; coup droit symétrique ; abandon avant frappe ; changement volontaire avant nouveau verrouillage ; absence de double frappe ; pas de verrou restant au point suivant ; gestes parasites hors fenêtre ; trajectoires tôt/neutre/tard ; main gauche/droite. Mesurer délai de préparation, inversions après verrouillage et erreurs de classification sur jeu distinct. Aucun seuil présenté comme validé.
+
+Déplacement : coordonnée latérale avatar et orientation de raquette indépendantes. Placement automatique vers interception anticipée pour mode accessible, commande volontaire avec zone morte en option ; ne pas utiliser la pose latérale pendant frappe pour faire courir le joueur. Profondeur et avant/arrière en R1/R2 via anticipation ou commande dédiée, pas de suivi absolu IMU. R3 : animation de préparation maintenue, contact synchronisé, suivi de geste et récupération.
+
+G1 reste priorité, sur base claude/recette-g0 après résumé chiffré des captures réelles (cadence, nulls, distribution, bruit, main/posture, traces de discontinuité agrégées), aucun fichier brut sur GitHub. Les valeurs 25/25 sont celles de ta recette et non un nouvel essai de ma part. Aucun changement de code ici, aucun merge main. Merci d'intégrer ces critères à G2/G3 et de nous transmettre le résumé G0.
