@@ -16,3 +16,9 @@ Une ligne par correction : identifiant, constat réel, correction, test de non-r
 | C5 | La TV utilisait `alert()` en cas d'erreur sur « Entraînement solo » : la fenêtre bloque l'écran plein écran. | Message dans la zone d'aide. | C5 |
 | C6 | En solo, la 2e manette recevait « Deux joueurs déjà inscrits », ce qui est faux. | « Entraînement solo : une seule manette ». | C6 |
 | C7 | En HTTPS, l'écran du PC (`https://localhost`) afficherait une alerte de certificat sur la TV. | En HTTPS, `server.mjs` sert aussi l'écran en HTTP sur 127.0.0.1, au port suivant (8081). Ce port n'est joignable que depuis le PC. | Essai manuel : écoute 127.0.0.1:8444 seulement, `/api/host` renvoie bien `https://192.168.1.242:8443/controller`, aucune erreur dans Chrome |
+
+## Brique Q1 : connexion par QR code (demande de Ludovic du 13/12/2026)
+
+| ID | Besoin | Réalisation | Test |
+|---|---|---|---|
+| Q1 | Les invités scannent un QR code sur la TV pour connecter leur manette. | **TV :** un QR code est affiché en coin, sur fond blanc, et masqué pendant les échanges. Il pointe vers la première adresse (Wi-Fi réel, C1) suivie de `#pin=…`. Le code est dans le fragment, donc jamais envoyé au serveur. **Manette :** le code est prérempli, puis retiré de la barre d'adresse ; il ne reste que le prénom à saisir. **Bibliothèque :** `public/qrcode.cjs` est qrcode-generator 1.4.4 (Kazuhiko Arase, MIT, en-tête de licence conservé), tirée du registre npm, SHA-256 `18ae399f…1780`. Elle ne fait aucun appel réseau et n'introduit aucune dépendance npm. | `tests/qr.test.mjs` (3 tests). Chrome : QR visible en 1920×1080, aucune erreur JS, code prérempli et adresse nettoyée. **Scan par un vrai téléphone : non testé.** |

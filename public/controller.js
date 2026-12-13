@@ -1,4 +1,5 @@
 import {relativePose,swingStrength,postureOk} from './motion.js';
+import {pinFromHash} from './join.js';
 const $=id=>document.getElementById(id);
 let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,armed=true,poseBusy=false,pending=null,lastPose=0,orientationCount=0,motionCount=0,stats={acceleration:0,rotation:0},lastData=0;
 const msg=t=>$('message').textContent=t;
@@ -21,3 +22,5 @@ $('motion').onclick=async()=>{if(motionOn){stopMotion();return;}try{if(!isSecure
 setInterval(()=>{if(!motionOn)return;$('sensor').textContent='Orientation '+orientationCount+' · mouvement '+motionCount+' · accél. '+stats.acceleration.toFixed(1)+' m/s² · rotation '+stats.rotation.toFixed(0)+' °/s';if(Date.now()-lastData>2500)$('motionStatus').textContent='Aucune donnée récente : vérifie les permissions.';else if(!neutral&&motionCount>0)$('motionStatus').textContent='Mouvement reçu, orientation en attente.';},500);
 window.addEventListener('orientationchange',()=>{if(motionOn){neutral=null;current=null;pending=null;$('motionStatus').textContent='Rotation écran : nouveau centrage.';}});
 $('leave').onclick=async()=>{try{await post('/api/leave',{token:session.token});}catch(e){msg(e.message);return;}stopMotion();sessionStorage.removeItem('tennis-token');location.reload();};
+// Q1 : arrivée par le QR code de la TV : code prérempli, il ne reste que le prénom.
+{const pin=pinFromHash(location.hash);if(pin){$('pin').value=pin;history.replaceState(null,'',location.pathname);if(!session)$('name').focus();}}

@@ -1,5 +1,5 @@
 import http from 'node:http';import https from 'node:https';import {readFileSync} from 'node:fs';import {randomBytes,timingSafeEqual} from 'node:crypto';import {networkInterfaces} from 'node:os';import {pathToFileURL} from 'node:url';import dgram from 'node:dgram';import {newGame,reset,swingResult,pose,record,tick,snapshot} from './engine.mjs';
-const files={'/':['screen.html','text/html'],'/controller':['controller.html','text/html'],'/style.css':['style.css','text/css'],'/screen.js':['screen.js','text/javascript'],'/controller.js':['controller.js','text/javascript'],'/motion.js':['motion.js','text/javascript']};
+const files={'/':['screen.html','text/html'],'/controller':['controller.html','text/html'],'/style.css':['style.css','text/css'],'/screen.js':['screen.js','text/javascript'],'/controller.js':['controller.js','text/javascript'],'/motion.js':['motion.js','text/javascript'],'/join.js':['join.js','text/javascript'],'/qrcode.js':['qrcode.cjs','text/javascript']};
 const token=()=>randomBytes(24).toString('hex');
 // C1 : adresse de la route par défaut (Wi-Fi/Ethernet réel) en tête, avant VPN, VM et WSL. connect() UDP n'envoie aucun paquet.
 export const primaryAddress=()=>new Promise(r=>{const s=dgram.createSocket('udp4');s.on('error',()=>{s.close();r(null);});s.connect(53,'192.0.2.1',()=>{const a=s.address().address;s.close();r(a);});});
