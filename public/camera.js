@@ -1,4 +1,4 @@
-import {pelvis,createBodyTracker,stableSample} from './body.js';
+import {pelvis,createBodyTracker,stableSample,armCue} from './body.js';
 const $=id=>document.getElementById(id),video=$('video'),canvas=$('preview'),ctx=canvas.getContext('2d'),tracker=createBodyTracker();
 let generation=0,stream=null,model=null,raf=0,host=null,current=null,points=null,refs={},active=false,enabled=false,sending=false,lastSend=0,lastVideo=-1,lastFrame=0,lastInfer=0,lost=false,starting=false,calTimer=null,history=[],lastValid=0;
 const status=s=>$('status').textContent=s;
@@ -19,11 +19,11 @@ $('start').onclick=async()=>{if(active||starting)return;starting=true;controls()
  }catch(e){if(id===generation){await stop();status('Caméra indisponible : '+e.message+' — vérifier les ressources locales MediaPipe et la permission.');}}};
 const edges=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
 function draw(){ctx.drawImage(video,0,0,canvas.width,canvas.height);if(!points)return;ctx.strokeStyle='#7dff8d';ctx.fillStyle='#ffda65';ctx.lineWidth=3;for(const [a,b] of edges){const p=points[a],q=points[b];if(p?.visibility>.5&&q?.visibility>.5){ctx.beginPath();ctx.moveTo(p.x*canvas.width,p.y*canvas.height);ctx.lineTo(q.x*canvas.width,q.y*canvas.height);ctx.stroke();}}for(const i of [11,12,13,14,15,16,23,24,25,26,27,28]){const p=points[i];if(p?.visibility>.5){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,4,0,Math.PI*2);ctx.fill();}}}
-async function transmit(p){if(!enabled||sending)return;sending=true;try{await post('/api/body',p===null?{lost:true}:{position:p});}catch(e){enabled=false;status('Envoi interrompu : '+e.message+' — retour assisté après expiration.');}finally{sending=false;controls();}}
+async function transmit(p,arm=null){if(!enabled||sending)return;sending=true;try{await post('/api/body',p===null?{lost:true}:{position:p,arm,hand:$('hand').value});}catch(e){enabled=false;status('Envoi interrompu : '+e.message+' — retour assisté après expiration.');}finally{sending=false;controls();}}
 function loop(t){if(!active)return;try{
  if(video.readyState>=2&&video.currentTime!==lastVideo){lastVideo=video.currentTime;const begin=performance.now();const result=model.detectForVideo(video,begin);lastInfer=performance.now()-begin;points=result.landmarks[0]??null;const p=pelvis(points);current=p?{...p,at:performance.now()}:null;if(p){history.push({x:p.x,t:current.at});while(history.length&&current.at-history[0].t>1000)history.shift();}const v=tracker.update(points,begin);draw();const fps=lastFrame?1000/(begin-lastFrame):0;lastFrame=begin;
  $('axis').textContent=(p?'Bassin x '+p.x.toFixed(3)+' · confiance '+Math.round(p.confidence*100)+' %':'Bassin non suivi')+(v?' · '+(v.position<-.1?'GAUCHE':v.position>.1?'DROITE':'CENTRE')+' '+v.position.toFixed(2):'')+' · '+fps.toFixed(0)+' i/s · inférence '+lastInfer.toFixed(0)+' ms · main '+$('hand').value;
- if(v)lastValid=t;if(enabled&&t-lastSend>=50){if(v){lastSend=t;lost=false;transmit(v.position);}else if(!lost&&t-lastValid>=350){lastSend=t;lost=true;transmit(null);}}
+ if(v)lastValid=t;if(enabled&&t-lastSend>=50){if(v){lastSend=t;lost=false;transmit(v.position,armCue(points,refs.cal,$('hand').value));}else if(!lost&&t-lastValid>=350){lastSend=t;lost=true;transmit(null);}}
  }controls();raf=requestAnimationFrame(loop);
  }catch(e){stop().then(()=>status('Erreur de suivi : '+e.message));}}
 function sample(key){const m=stableSample(history,performance.now());if(m.error){status(m.error);controls();return false;}refs[key]=m.x;if(key==='center'){delete refs.left;delete refs.right;delete refs.cal;tracker.reset();}else if(key==='left'){delete refs.right;delete refs.cal;tracker.reset();}else try{refs.cal=tracker.calibrate(refs.center,refs.left,refs.right);status('Calibration prête : vérifie les flèches avant activation.');}catch(e){delete refs.cal;status(e.message);controls();return false;}controls();return true;}
