@@ -19,6 +19,8 @@ export function append(c,kind,event,t){
 }
 export function validate(c){
  if(!c||c.schema!==1||!LABELS.includes(c.label)||!['right','left'].includes(c.hand)||!Number.isInteger(c.durationMs)||c.durationMs<1000||c.durationMs>60000||!(c.screenAngle===null||Number.isFinite(c.screenAngle))||!Array.isArray(c.events)||!c.events.length||c.events.length>MAX_EVENTS)throw Error('Capture invalide');
+ // S1 (facultatif) : heure serveur d'un événement = clock.origin + t + clock.offset.
+ if(c.clock!==undefined&&!(c.clock&&['origin','offset','rtt'].every(k=>Number.isFinite(c.clock[k]))&&c.clock.rtt>=0))throw Error('Horloge invalide');
  let last=-1;const num=x=>x===null||Number.isFinite(x);const vec=(v,ks)=>v&&ks.every(k=>Object.hasOwn(v,k)&&num(v[k]));
  for(const e of c.events){
   if(!e||!Number.isFinite(e.t)||e.t<0||e.t<last||e.t>c.durationMs+500)throw Error('Horodatage invalide');last=e.t;

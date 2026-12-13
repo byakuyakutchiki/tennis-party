@@ -6,6 +6,8 @@ const gate=createSwingGate();let hitBusy=false;
 const candidate=()=>$('detector').value==='candidate';
 import {pinFromHash} from './join.js';
 import {createRecorder} from './rec.js';
+import {createClockSync,fetchServerTime} from './clock.js';
+const sync=createClockSync({fetchTime:fetchServerTime});
 const $=id=>document.getElementById(id);
 let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,armed=true,poseBusy=false,pending=null,lastPose=0,orientationCount=0,motionCount=0,stats={acceleration:0,rotation:0},lastData=0;
 const msg=t=>$('message').textContent=t;
@@ -14,7 +16,7 @@ async function post(path,data){const start=performance.now();const r=await fetch
 function joined(s){session=s;sessionStorage.setItem('tennis-token',s.token);$('join').hidden=true;$('controls').hidden=false;$('player').textContent='Joueur '+(s.slot+1);msg('Prêt !');}
 const saved=sessionStorage.getItem('tennis-token');if(saved)post('/api/join',{token:saved}).then(joined).catch(()=>sessionStorage.removeItem('tennis-token'));
 $('join').onsubmit=async e=>{e.preventDefault();try{joined(await post('/api/join',{name:$('name').value,pin:$('pin').value}));}catch(e){msg(e.message);}};
-function queuePose(position,angle,source){pending={position,angle,source};}
+function queuePose(position,angle,source,at){pending={position,angle,source,...(Number.isFinite(at)?{at}:{})};}
 setInterval(async()=>{if(!session||!pending||poseBusy||performance.now()-lastPose<45)return;const data=pending;pending=null;poseBusy=true;lastPose=performance.now();try{await post('/api/pose',{token:session.token,...data});}catch(e){$('link').textContent='Position non reçue : '+e.message;}finally{poseBusy=false;}},15);
 for(const el of document.querySelectorAll('[data-aim]'))el.onclick=()=>{aim=Number(el.dataset.aim);queuePose(aim,aim*40,'touch');document.querySelectorAll('[data-aim]').forEach(x=>x.classList.toggle('selected',x===el));msg('Position demandée : '+el.textContent);};
 async function hit(power=.65){if(!session||hitBusy)return;if(performance.now()-last<(candidate()?90:220)){msg('Patiente entre deux frappes');return;}last=performance.now();hitBusy=true;rec.mark('envoi');try{const d=await post('/api/swing',{token:session.token,aim,power});rec.mark(d.reason);msg(labels[d.reason]||'Commande reçue');}catch(e){msg(e.message+' — recharge la page si nécessaire');}finally{hitBusy=false;}}
@@ -22,7 +24,7 @@ $('hit').onclick=()=>hit();
 $('detector').onchange=()=>{gate.reset();armed=true;$('gateStatus').textContent=candidate()?'G2 expérimental : neutre':'Détecteur G1';};
 function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation complète reçue : vérifie les capteurs.';return;}if(!postureOk(current)){neutral=null;tracker.reset();pending=null;$('motionStatus').textContent='Pointe le haut du téléphone vers la TV, écran vers le ciel, puis Recentrer.';return;}tracker.reset();gate.reset();armed=true;const p=tracker.orientation(current);if(!p){neutral=null;return;}neutral={...current};aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée — suivi G1. Petits gestes du poignet.';}
 $('calibrate').onclick=calibrate;
-function onOrientation(e){if(![e.alpha,e.beta,e.gamma].every(Number.isFinite)){if(!neutral)$('motionStatus').textContent='Orientation incomplète : alpha, beta et gamma nécessaires.';return;}orientationCount++;lastData=Date.now();current={alpha:e.alpha,beta:e.beta,gamma:e.gamma,t:performance.now(),absolute:e.absolute};if(!neutral){calibrate();return;}const p=tracker.orientation(current);if(p){aim=Math.max(-1,Math.min(1,p.angle/40));queuePose(p.position,p.angle,'motion');}}
+function onOrientation(e){if(![e.alpha,e.beta,e.gamma].every(Number.isFinite)){if(!neutral)$('motionStatus').textContent='Orientation incomplète : alpha, beta et gamma nécessaires.';return;}orientationCount++;lastData=Date.now();current={alpha:e.alpha,beta:e.beta,gamma:e.gamma,t:performance.now(),absolute:e.absolute};if(!neutral){calibrate();return;}const p=tracker.orientation(current);if(p){aim=Math.max(-1,Math.min(1,p.angle/40));queuePose(p.position,p.angle,'motion',current.t);}}
 function onMotion(e){motionCount++;lastData=Date.now();stats=swingStrength(e);if(candidate()){if(!neutral)return;const s=gate.update(stats,performance.now());if(s)hit(s.power);return;}if(stats.quiet)armed=true;if(stats.active&&armed&&neutral){armed=false;hit(stats.power);}}
 function stopMotion(){recOff();window.removeEventListener('devicemotion',onMotion);window.removeEventListener('deviceorientation',onOrientation);motionOn=false;neutral=null;current=null;pending=null;tracker.reset();gate.reset();$('calibrate').disabled=true;$('motion').textContent='Activer ma raquette';$('motionStatus').textContent='Mode tactile.';}
 $('motion').onclick=async()=>{if(motionOn){stopMotion();return;}try{if(!isSecureContext)throw Error('HTTPS reconnu nécessaire pour les gestes');if(!window.DeviceMotionEvent||!window.DeviceOrientationEvent)throw Error('Capteur indisponible');const requests=[DeviceMotionEvent,DeviceOrientationEvent].filter(x=>typeof x.requestPermission==='function').map(x=>x.requestPermission());if((await Promise.all(requests)).some(x=>x!=='granted'))throw Error('Autorisation refusée');orientationCount=motionCount=0;armed=true;gate.reset();lastData=Date.now();motionOn=true;window.addEventListener('deviceorientation',onOrientation);window.addEventListener('devicemotion',onMotion);$('motion').textContent='Désactiver les gestes';$('calibrate').disabled=false;$('motionStatus').textContent='Tiens le téléphone au neutre pour le centrage.';}catch(e){$('motionStatus').textContent=e.message+' — utilise FRAPPER.';}};
@@ -32,13 +34,15 @@ $('leave').onclick=async()=>{try{await post('/api/leave',{token:session.token});
 // Q1 : arrivée par le QR code de la TV : code prérempli, il ne reste que le prénom.
 {const pin=pinFromHash(location.hash);if(pin){$('pin').value=pin;history.replaceState(null,'',location.pathname);if(!session)$('name').focus();}}
 // C9 : enregistrement pendant le jeu, visible et volontaire. Rien n'est enregistré tant que REC n'est pas allumé.
-const rec=createRecorder({label:()=>$('recLabel').value,
+const rec=createRecorder({label:()=>$('recLabel').value,timebase:()=>sync.get(),
  send:async body=>{const r=await fetch('/api/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:session?.token,...body}),signal:AbortSignal.timeout(10000)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;},
  render:s=>{const el=$('recStatus');el.classList.toggle('on',s.on);el.classList.toggle('err',!!s.error);
   el.textContent=(s.on?'● REC — segment en cours : '+(s.current?s.current.motion+' mouv. / '+s.current.orientation+' orient.':'—'):'Enregistrement arrêté.')+' · Écrits sur le PC : '+s.sent+' (complets '+s.complete+(s.incomplete?', INCOMPLETS '+s.incomplete:'')+')'+(s.queue?' · en attente : '+s.queue:'')+(s.last?' · dernier : '+(s.last.complete?'✔ ':'⚠ flux manquant ')+s.last.motion+'/'+s.last.orientation:'')+(s.error?' · ⚠ '+s.error+' — nouvel essai dans 3 s':'');}});
 const onRecMotion=e=>rec.motion(e),onRecOrientation=e=>rec.orientation(e);
 function recOff(){if(!rec.state().on)return;rec.stop();window.removeEventListener('devicemotion',onRecMotion);window.removeEventListener('deviceorientation',onRecOrientation);$('rec').textContent='● Enregistrer pendant le jeu';}
-$('rec').onclick=()=>{if(rec.state().on){recOff();return;}if(!motionOn){$('recStatus').textContent='Active d’abord ta raquette (bouton du haut).';return;}window.addEventListener('devicemotion',onRecMotion);window.addEventListener('deviceorientation',onRecOrientation);rec.start();$('rec').textContent='■ Arrêter l’enregistrement';};
+$('rec').onclick=()=>{if(rec.state().on){recOff();return;}if(!motionOn){$('recStatus').textContent='Active d’abord ta raquette (bouton du haut).';return;}$('rec').disabled=true;sync.sync().finally(()=>{$('rec').disabled=false;if(rec.state().on||!motionOn)return;window.addEventListener('devicemotion',onRecMotion);window.addEventListener('deviceorientation',onRecOrientation);rec.start();$('rec').textContent='■ Arrêter l’enregistrement';});};
+// S1 : horloge commune avec le PC recalée pendant l'enregistrement (chaque segment emporte la dernière estimation).
+setInterval(()=>{if(rec.state().on)sync.sync();},10000);
 $('recLabel').onchange=()=>rec.cut();
 setInterval(()=>rec.tick(),500);
 
