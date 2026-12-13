@@ -32,3 +32,11 @@ export function createBodyTracker({tauMs=45,maxGapMs=350}={}){
    last=last===null||dt>maxGapMs?value:last+(1-Math.exp(-dt/tauMs))*(value-last);t0=t;
    return {...p,raw:value,position:last};}};
 }
+
+// Player-relative lateral reach of the dominant wrist, not a stroke classifier.
+export function armCue(points,cal,hand='right'){
+ if(!cal)return null;const a=points?.[11],b=points?.[12],w=points?.[hand==='left'?15:16];
+ if(![a,b,w].every(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.visibility>=.65&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1))return null;
+ const width=Math.abs(a.x-b.x);if(width<.045)return null;
+ return clamp((w.x-(a.x+b.x)/2)/width*Math.sign(cal.right-cal.center),-1,1);
+}
