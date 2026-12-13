@@ -1,6 +1,6 @@
 import {createCapture,append,summarize} from './capture.js';
 const $=id=>document.getElementById(id);
-let capture=null,start=0,timer=null,countdown=null,active=false,busy=false;
+let capture=null,start=0,timer=null,countdown=null,active=false,busy=false,sent=0;
 const screenAngle=()=>screen.orientation?.angle??window.orientation??null;
 const status=t=>$('status').textContent=t;
 const now=()=>performance.now()-start;
@@ -8,7 +8,7 @@ function marker(marker){if(active)append(capture,'marker',{marker,screenAngle:sc
 const onMotion=e=>{if(active)append(capture,'motion',e,now());};
 const onOrientation=e=>{if(active)append(capture,'orientation',e,now());};
 const onRotate=()=>marker('screen-change');
-function controls(){const recording=active||busy;$('start').disabled=recording;$('label').disabled=recording;$('hand').disabled=recording;$('stop').disabled=!recording;$('neutral').disabled=!active;$('save').disabled=recording||!capture;$('discard').disabled=recording||!capture;}
+function controls(){const recording=active||busy;$('start').disabled=recording;$('label').disabled=recording;$('hand').disabled=recording;$('stop').disabled=!recording;$('neutral').disabled=!active;$('save').disabled=recording||!capture;$('upload').disabled=recording||!capture;$('discard').disabled=recording||!capture;}
 function finish(reason='Capture terminée'){clearTimeout(countdown);clearInterval(timer);if(active){marker('stop');window.removeEventListener('devicemotion',onMotion);window.removeEventListener('deviceorientation',onOrientation);window.removeEventListener('orientationchange',onRotate);}active=false;busy=false;controls();if(capture){try{const s=summarize(capture);$('counts').textContent='Motion : '+s.motion.count+' ('+(s.motion.hz?.toFixed(1)??'—')+' Hz), orientation : '+s.orientation.count+' ('+(s.orientation.hz?.toFixed(1)??'—')+' Hz).';if(!s.motion.count||!s.orientation.count)reason+=' — flux incomplet, vérifier permissions.';}catch{reason+=' — aucune mesure.';}}status(reason);}
 $('start').onclick=async()=>{if(active||busy)return;if(capture&&!confirm('Remplacer la capture non effacée ?'))return;capture=null;busy=true;controls();try{if(!isSecureContext)throw Error('HTTPS reconnu requis');if(!window.DeviceMotionEvent||!window.DeviceOrientationEvent)throw Error('Capteurs indisponibles');const req=[DeviceMotionEvent,DeviceOrientationEvent].filter(x=>typeof x.requestPermission==='function').map(x=>x.requestPermission());if((await Promise.all(req)).some(x=>x!=='granted'))throw Error('Permission refusée');if(!busy)return;const label=$('label').value,hand=$('hand').value;status('Prépare-toi : 3 secondes.');countdown=setTimeout(()=>{if(!busy)return;capture=createCapture({label,hand,durationMs:label==='noise'?60000:5000,screenAngle:screenAngle()});start=performance.now();active=true;busy=false;controls();marker('start');window.addEventListener('devicemotion',onMotion);window.addEventListener('deviceorientation',onOrientation);window.addEventListener('orientationchange',onRotate);status('ENREGISTREMENT — effectue le geste maintenant');timer=setInterval(()=>{if(now()>=capture.durationMs){finish();return;}$('counts').textContent=Math.ceil((capture.durationMs-now())/1000)+' s · '+capture.events.length+' événements';},100);},3000);}catch(e){finish(e.message);}};
 $('stop').onclick=()=>finish('Capture arrêtée');
@@ -17,3 +17,6 @@ $('discard').onclick=()=>{capture=null;$('counts').textContent='';status('Captur
 $('save').onclick=()=>{if(!capture||active||busy)return;const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(capture)],{type:'application/json'}));a.href=url;a.download='tennis-g0-'+capture.label+'-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||busy))finish('Capture interrompue : écran masqué');});
 controls();
+// C8 : envoi direct au PC avec le jeton de la manette (même onglet que /controller), puis effacement pour enchaîner les essais.
+$('upload').onclick=async()=>{if(!capture||active||busy)return;const token=sessionStorage.getItem('tennis-token');if(!token){status('Rejoins d’abord la partie (QR code de la TV), puis reviens ici par le lien du bas.');return;}$('upload').disabled=true;try{const r=await fetch('/api/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,capture}),signal:AbortSignal.timeout(15000)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);sent++;capture=null;$('counts').textContent='';status('Envoyé au PC ('+d.events+' mesures). Captures envoyées : '+sent+'. Geste suivant ?');}catch(e){status('Envoi impossible : '+e.message);}finally{controls();}};
+
