@@ -10,7 +10,7 @@ export function pose(g,i,position,angle=0,source='touch'){
  g.poses[i]={position:clamp(position,-1,1),angle:clamp(angle,-90,90),source:source==='motion'?'motion':'touch'};
  record(g,i,'pose','accepted');return true;
 }
-export function setPlacement(g,mode){if(!['tilt','assist','camera'].includes(mode)||mode==='camera'&&g.mode!=='solo')return false;g.placement=mode;g.targets=[null,null];g.body=null;return true;}
+export function setPlacement(g,mode){if(!['tilt','assist','camera'].includes(mode)||mode==='camera'&&(g.mode!=='solo'||g.aiSlot===null))return false;g.placement=mode;g.targets=[null,null];g.body=null;return true;}
 export function bodyPosition(g,position,now){if(g.placement!=='camera'||g.mode!=='solo'||g.aiSlot===null||!Number.isFinite(now)||!Number.isFinite(position)||Math.abs(position)>1)return false;g.body={position,at:now};return true;}
 // Player-relative right: toward screen bottom for J1, top for J2 (side view).
 export function lateralTarget(i,right){return H/2+(i===0?1:-1)*clamp(right,-1,1)*(H/2-55);}
