@@ -1,0 +1,27 @@
+// Image-space hips; raw camera x is never interpreted as player left/right without calibration.
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+export function pelvis(landmarks,min=.65){
+ const l=landmarks?.[23],r=landmarks?.[24];
+ if(![l,r].every(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.visibility)&&p.visibility>=min&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1))return null;
+ return {x:(l.x+r.x)/2,y:(l.y+r.y)/2,confidence:Math.min(l.visibility,r.visibility)};
+}
+export function calibrateAxis(center,left,right){
+ if(![center,left,right].every(x=>Number.isFinite(x)&&x>=0&&x<=1))throw Error('Repères invalides');
+ const l=left-center,r=right-center;
+ if(l*r>=0||Math.min(Math.abs(l),Math.abs(r))<.035)throw Error('Pas opposés trop petits : recommence la calibration.');
+ return {center,left,right};
+}
+export function bodyAxis(x,cal,dead=.08){
+ if(!cal||!Number.isFinite(x))return null;
+ const d=x-cal.center,r=cal.right-cal.center;
+ const v=d*r>=0?Math.abs(d/r):-Math.abs(d/(cal.left-cal.center));
+ return Math.sign(v)*clamp((Math.abs(v)-dead)/(1-dead),0,1);
+}
+export function createBodyTracker({tauMs=45,maxGapMs=350}={}){
+ let cal=null,last=null,t0=null;
+ return {calibrate(c,l,r){cal=calibrateAxis(c,l,r);last=null;t0=null;return cal;},reset(){cal=null;last=null;t0=null;},
+  update(points,t){const p=pelvis(points);if(!p||!Number.isFinite(t)||!cal){last=null;t0=null;return null;}if(t0!==null&&t<=t0)return null;
+   const value=bodyAxis(p.x,cal),dt=t0===null?Infinity:t-t0;
+   last=last===null||dt>maxGapMs?value:last+(1-Math.exp(-dt/tauMs))*(value-last);t0=t;
+   return {...p,raw:value,position:last};}};
+}
