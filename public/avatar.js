@@ -49,4 +49,6 @@ export function drawAvatar(ctx,{i=0,lateral=270,angle=0,hand='right',cameraArm=n
  if(i===1){oval(ctx,-4,-75,1.3,1.3,'#222');oval(ctx,4,-75,1.3,1.3,'#222');}
  ctx.restore();
 }
-export function drawBall(ctx,ball){const p=courtPoint(ball.x,ball.y);oval(ctx,p.x,p.y+2,7*p.scale,2.7*p.scale,'#183b3888');oval(ctx,p.x,p.y-4*p.scale,5.5*p.scale,5.5*p.scale,'#e1ff68');}
+// Visual height only (the engine has none): racket height at each baseline, arc over the net. The shadow keeps the true lateral position.
+export function ballHeight(depth){const t=clamp((depth-100)/760,0,1);return 40+62*Math.sin(Math.PI*t);}
+export function drawBall(ctx,ball){const p=courtPoint(ball.x,ball.y),z=ballHeight(ball.x)*p.scale*.85;oval(ctx,p.x,p.y+2,7*p.scale,2.7*p.scale,'#183b3888');oval(ctx,p.x,p.y-z,5.5*p.scale,5.5*p.scale,'#e1ff68');ctx.strokeStyle='#183b38';ctx.lineWidth=1;ctx.stroke();}

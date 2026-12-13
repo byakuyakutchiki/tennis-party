@@ -19,8 +19,10 @@ function draw(now=performance.now()){
    const cue=i!==state.aiSlot&&state.mode==='solo'&&state.placement==='camera'&&state.bodyTracking?state.bodyCue:null;
    return {i,lateral:p.y,angle:p.angle,hand:cue?.hand??'right',cameraArm:cue?.arm??null,strokeAge:strokes[i]?now-strokes[i].local:Infinity,walk:Math.max(-1,Math.min(1,(p.y-previous)/Math.max(1,dt))),shirt:i===0?'#42a8d7':'#e69a54',skin:i===0?'#b9825c':'#e1bb92',hair:i===0?'#222b35':'#51392d',name};
   });
-  if(players[1].name)drawAvatar(ctx,players[1]);if(state.ball.x>=480)drawBall(ctx,state.ball);drawNet(ctx);
-  if(state.ball.x<480)drawBall(ctx,state.ball);if(players[0].name)drawAvatar(ctx,players[0]);
+  // Avant le service, la balle est dans la main du serveur ; près de J1 (contact), elle passe devant lui pour rester visible.
+  const ball=state.phase==='ready'?{x:state.serve===0?110:850,y:visual[state.serve]?.y??state.paddles[state.serve]}:state.ball;
+  if(players[1].name)drawAvatar(ctx,players[1]);if(ball.x>=480)drawBall(ctx,ball);drawNet(ctx);
+  if(players[0].name)drawAvatar(ctx,players[0]);if(ball.x<480)drawBall(ctx,ball);
  }else drawNet(ctx);
  requestAnimationFrame(draw);
 }draw();

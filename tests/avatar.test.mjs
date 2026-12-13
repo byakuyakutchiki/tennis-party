@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {courtPoint,armTarget,strokeProgress,drawCourt,drawNet,drawAvatar,drawBall} from '../public/avatar.js';
+import {courtPoint,armTarget,strokeProgress,drawCourt,drawNet,drawAvatar,drawBall,ballHeight} from '../public/avatar.js';
 import {armCue,calibrateAxis} from '../public/body.js';
 import {newGame,reset,setPlacement,bodyPosition,pose,swingResult,snapshot,tick} from '../engine.mjs';
 test('P0 camera perspective: player 1 right maps right on TV, near is larger than far',()=>{
@@ -23,4 +23,7 @@ test('P0 only accepted strikes animate; pose updates preserve stroke event; came
 test('P0 renderer runs without nonfinite canvas coordinates',()=>{
  const ctx=new Proxy({}, {get(t,k){if(k==='createLinearGradient')return ()=>({addColorStop(){}});return (...args)=>{for(const a of args)if(typeof a==='number')assert.ok(Number.isFinite(a));};},set(){return true;}});
  drawCourt(ctx);drawNet(ctx);drawAvatar(ctx,{i:0,lateral:55,angle:-90,hand:'left',cameraArm:-1,strokeAge:160});drawAvatar(ctx,{i:1,lateral:485,angle:90});drawBall(ctx,{x:480,y:270});
+});
+test('P0 ball is drawn at racket height at both baselines and higher over the net (visual only)',()=>{
+ assert.equal(ballHeight(100),40);assert.ok(Math.abs(ballHeight(860)-40)<1e-9);assert.ok(ballHeight(480)>ballHeight(200));assert.equal(ballHeight(0),40);assert.ok(Math.abs(ballHeight(960)-40)<1e-9);
 });
