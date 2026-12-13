@@ -1,5 +1,6 @@
 import {relativePose,swingStrength,postureOk} from './motion.js';
 import {pinFromHash} from './join.js';
+import {createRecorder} from './rec.js';
 const $=id=>document.getElementById(id);
 let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,armed=true,poseBusy=false,pending=null,lastPose=0,orientationCount=0,motionCount=0,stats={acceleration:0,rotation:0},lastData=0;
 const msg=t=>$('message').textContent=t;
@@ -11,16 +12,27 @@ $('join').onsubmit=async e=>{e.preventDefault();try{joined(await post('/api/join
 function queuePose(position,angle,source){pending={position,angle,source};}
 setInterval(async()=>{if(!session||!pending||poseBusy||performance.now()-lastPose<80)return;const data=pending;pending=null;poseBusy=true;lastPose=performance.now();try{await post('/api/pose',{token:session.token,...data});}catch(e){$('link').textContent='Position non reçue : '+e.message;}finally{poseBusy=false;}},50);
 for(const el of document.querySelectorAll('[data-aim]'))el.onclick=()=>{aim=Number(el.dataset.aim);queuePose(aim,aim*40,'touch');document.querySelectorAll('[data-aim]').forEach(x=>x.classList.toggle('selected',x===el));msg('Position demandée : '+el.textContent);};
-async function hit(power=.65){if(!session)return;if(performance.now()-last<220){msg('Patiente entre deux frappes');return;}last=performance.now();try{const d=await post('/api/swing',{token:session.token,aim,power});msg(labels[d.reason]||'Commande reçue');}catch(e){msg(e.message+' — recharge la page si nécessaire');}}
+async function hit(power=.65){if(!session)return;if(performance.now()-last<220){msg('Patiente entre deux frappes');return;}last=performance.now();rec.mark('envoi');try{const d=await post('/api/swing',{token:session.token,aim,power});rec.mark(d.reason);msg(labels[d.reason]||'Commande reçue');}catch(e){msg(e.message+' — recharge la page si nécessaire');}}
 $('hit').onclick=()=>hit();
 function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation reçue : attends les capteurs.';return;}if(!postureOk(current)){neutral=null;$('motionStatus').textContent='Pointe le haut du téléphone vers la TV, écran vers le ciel, puis Recentrer.';return;}neutral={...current};aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée. Petits gestes du poignet.';}
 $('calibrate').onclick=calibrate;
 function onOrientation(e){if(!Number.isFinite(e.beta)||!Number.isFinite(e.gamma))return;orientationCount++;lastData=Date.now();current={beta:e.beta,gamma:e.gamma};if(!neutral){calibrate();return;}const p=relativePose(neutral,current);if(p){aim=p.aim;queuePose(p.position,p.angle,'motion');}}
 function onMotion(e){motionCount++;lastData=Date.now();stats=swingStrength(e);if(stats.quiet)armed=true;if(stats.active&&armed&&neutral){armed=false;hit(stats.power);}}
-function stopMotion(){window.removeEventListener('devicemotion',onMotion);window.removeEventListener('deviceorientation',onOrientation);motionOn=false;neutral=null;current=null;pending=null;$('calibrate').disabled=true;$('motion').textContent='Activer ma raquette';$('motionStatus').textContent='Mode tactile.';}
+function stopMotion(){recOff();window.removeEventListener('devicemotion',onMotion);window.removeEventListener('deviceorientation',onOrientation);motionOn=false;neutral=null;current=null;pending=null;$('calibrate').disabled=true;$('motion').textContent='Activer ma raquette';$('motionStatus').textContent='Mode tactile.';}
 $('motion').onclick=async()=>{if(motionOn){stopMotion();return;}try{if(!isSecureContext)throw Error('HTTPS reconnu nécessaire pour les gestes');if(!window.DeviceMotionEvent||!window.DeviceOrientationEvent)throw Error('Capteur indisponible');const requests=[DeviceMotionEvent,DeviceOrientationEvent].filter(x=>typeof x.requestPermission==='function').map(x=>x.requestPermission());if((await Promise.all(requests)).some(x=>x!=='granted'))throw Error('Autorisation refusée');orientationCount=motionCount=0;armed=true;lastData=Date.now();motionOn=true;window.addEventListener('deviceorientation',onOrientation);window.addEventListener('devicemotion',onMotion);$('motion').textContent='Désactiver les gestes';$('calibrate').disabled=false;$('motionStatus').textContent='Tiens le téléphone au neutre pour le centrage.';}catch(e){$('motionStatus').textContent=e.message+' — utilise FRAPPER.';}};
 setInterval(()=>{if(!motionOn)return;$('sensor').textContent='Orientation '+orientationCount+' · mouvement '+motionCount+' · accél. '+stats.acceleration.toFixed(1)+' m/s² · rotation '+stats.rotation.toFixed(0)+' °/s';if(Date.now()-lastData>2500)$('motionStatus').textContent='Aucune donnée récente : vérifie les permissions.';else if(!neutral&&motionCount>0)$('motionStatus').textContent='Mouvement reçu, orientation en attente.';},500);
 window.addEventListener('orientationchange',()=>{if(motionOn){neutral=null;current=null;pending=null;$('motionStatus').textContent='Rotation écran : nouveau centrage.';}});
 $('leave').onclick=async()=>{try{await post('/api/leave',{token:session.token});}catch(e){msg(e.message);return;}stopMotion();sessionStorage.removeItem('tennis-token');location.reload();};
 // Q1 : arrivée par le QR code de la TV : code prérempli, il ne reste que le prénom.
 {const pin=pinFromHash(location.hash);if(pin){$('pin').value=pin;history.replaceState(null,'',location.pathname);if(!session)$('name').focus();}}
+// C9 : enregistrement pendant le jeu, visible et volontaire. Rien n'est enregistré tant que REC n'est pas allumé.
+const rec=createRecorder({label:()=>$('recLabel').value,
+ send:async body=>{const r=await fetch('/api/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:session?.token,...body}),signal:AbortSignal.timeout(10000)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;},
+ render:s=>{const el=$('recStatus');el.classList.toggle('on',s.on);el.classList.toggle('err',!!s.error);
+  el.textContent=(s.on?'● REC — segment en cours : '+(s.current?s.current.motion+' mouv. / '+s.current.orientation+' orient.':'—'):'Enregistrement arrêté.')+' · Écrits sur le PC : '+s.sent+' (complets '+s.complete+(s.incomplete?', INCOMPLETS '+s.incomplete:'')+')'+(s.queue?' · en attente : '+s.queue:'')+(s.last?' · dernier : '+(s.last.complete?'✔ ':'⚠ flux manquant ')+s.last.motion+'/'+s.last.orientation:'')+(s.error?' · ⚠ '+s.error+' — nouvel essai dans 3 s':'');}});
+const onRecMotion=e=>rec.motion(e),onRecOrientation=e=>rec.orientation(e);
+function recOff(){if(!rec.state().on)return;rec.stop();window.removeEventListener('devicemotion',onRecMotion);window.removeEventListener('deviceorientation',onRecOrientation);$('rec').textContent='● Enregistrer pendant le jeu';}
+$('rec').onclick=()=>{if(rec.state().on){recOff();return;}if(!motionOn){$('recStatus').textContent='Active d’abord ta raquette (bouton du haut).';return;}window.addEventListener('devicemotion',onRecMotion);window.addEventListener('deviceorientation',onRecOrientation);rec.start();$('rec').textContent='■ Arrêter l’enregistrement';};
+$('recLabel').onchange=()=>rec.cut();
+setInterval(()=>rec.tick(),500);
+

@@ -19,7 +19,7 @@ test('C8 : envoi d\'une capture au PC, réservé à un joueur connecté, validé
   assert.equal((await post('x'.repeat(4_100_000))).status,413);
   assert.equal((await post({token,capture:c},'text/plain')).status,415);
   const r=await post({token,capture:c});assert.equal(r.status,200);const d=await r.json();
-  assert.match(d.file,/^backhand-\d{8}-\d{6}-[0-9a-f]{4}\.json$/);assert.equal(d.events,2);
+  assert.match(d.file,/^backhand-\d{8}-\d{6}-[0-9a-f]{16}\.json$/);assert.equal(d.events,2);
   assert.deepEqual(readdirSync(dir),[d.file]);assert.deepEqual(JSON.parse(readFileSync(join(dir,d.file),'utf8')),c);
   assert.deepEqual(app.g.players,['A',null],'la capture ne modifie pas la partie');
 });
