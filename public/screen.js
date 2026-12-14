@@ -1,5 +1,6 @@
 import {joinLink} from './join.js';
-import {drawCourt,drawNet,drawAvatar,drawBall} from './avatar.js';
+import {drawCourt,drawNet,drawAvatar,drawBall,drawStrikeGuide} from './avatar.js';
+import {strikeWindow} from './strike-window.js';
 const strokes=[null,null];
 const $=id=>document.getElementById(id);const c=$('court'),ctx=c.getContext('2d');let state=null,host=null;
 let visual=[null,null],lastFrame=null;
@@ -13,6 +14,11 @@ for(const mode of ['assist','tilt'])$(mode).onclick=()=>{if(host)post('/api/plac
 function draw(now=performance.now()){
  const dt=lastFrame===null?16:Math.max(0,Math.min(100,now-lastFrame));lastFrame=now;drawCourt(ctx);
  if(state){
+  const human=state.aiSlot===0?1:0,guide=$('timingGuide').checked&&state.mode==='solo'&&state.aiSlot!==null;
+  const w=guide?strikeWindow(state,human):null;let cue='';
+  if(guide&&state.phase==='ready'&&state.serve===human)cue='À toi de servir';
+  else if(w?.active){drawStrikeGuide(ctx,state,human);cue=w.status==='early'?'PRÉPARE-TOI':w.status==='late'?'BALLE DÉPASSÉE':w.status==='lateral'?'AJUSTE TON PLACEMENT':'ZONE DE FRAPPE';}
+  $('timing').textContent=cue;$('timing').style.color=w?.status==='in_window'?'#dfff84':'#b8dce2';
   const players=state.players.map((name,i)=>{
    const previous=visual[i]?.y??state.paddles[i],p=smoothPose(i,state.paddles[i],state.poses[i]?.angle??0,dt);
    const event=state.strokes?.[i];if(!event)strokes[i]=null;else if(strokes[i]?.at!==event.at)strokes[i]={at:event.at,local:now,kind:event.kind};
