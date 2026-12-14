@@ -1,3 +1,4 @@
+import {DEPTH_REACH,LATERAL_REACH,playerLine} from './public/strike-window.js';
 export const W=960,H=540;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 export const newGame=()=>({placement:'tilt',body:null,strokes:[null,null],strokeSeq:0,players:[null,null],mode:'multi',aiSlot:null,score:[0,0],ball:{x:W/2,y:H/2,vx:0,vy:0},paddles:[H/2,H/2],targets:[null,null],poses:[null,null],inputs:[null,null],inputSeq:0,phase:'waiting',winner:null,serve:0,lastHit:[-1e9,-1e9]});
@@ -27,8 +28,8 @@ export function swingResult(g,i,now,aim=0,power=.5){
  const b=g.ball,dir=i===0?1:-1;
  if(g.phase==='ready'){g.lastHit[i]=now;b.x=i===0?110:W-110;b.y=g.paddles[i];b.vx=dir*420;b.vy=aim*180;g.phase='playing';acceptedStroke(g,i,now,'serve');return {hit:true,reason:'serve'};}
  if(g.phase!=='playing'||Math.sign(b.vx)===dir)return reject('other_turn');
- if(Math.abs(b.x-(i===0?100:W-100))>115)return reject('too_far');
- if(Math.abs(b.y-g.paddles[i])>75)return reject('out_of_reach');
+ if(Math.abs(b.x-playerLine(i))>DEPTH_REACH)return reject('too_far');
+ if(Math.abs(b.y-g.paddles[i])>LATERAL_REACH)return reject('out_of_reach');
  g.lastHit[i]=now;b.vx=dir*(430+clamp(power,0,1)*290);b.vy=clamp(aim*300+(b.y-g.paddles[i])*2,-340,340);
  acceptedStroke(g,i,now,'return');return {hit:true,reason:'return'};
 }
