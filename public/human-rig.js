@@ -17,7 +17,7 @@ export function rigCalibration(frames){
  if(good.length<8)return null;
  const scales=good.map(p=>length(sub(mid(p[11],p[12]),mid(p[23],p[24]))));
  const scale=median(scales),dx=median(good.map(p=>p[12].x-p[11].x));
- if(scale<.09||Math.abs(dx)<.06||scales.some(x=>Math.abs(x-scale)>.25*scale))return null;
+ if(scale<.09||Math.abs(dx)<.06||good.some(p=>Math.sign(p[12].x-p[11].x)!==Math.sign(dx))||scales.some(x=>Math.abs(x-scale)>.25*scale))return null;
  const lengths={};for(const [a,b] of LINKS){const vals=good.filter(p=>p[a]&&p[b]).map(p=>length(sub(p[b],p[a]))/scale).filter(v=>v>.08&&v<2);if(vals.length>=8)lengths[b]=median(vals);}
  return {scale,sign:Math.sign(dx),lengths};
 }
