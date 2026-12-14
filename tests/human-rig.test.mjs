@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {observedWorld,rigCalibration,rigPose,elbow3d,projectRig,drawRig} from '../public/human-rig.js';
+const p=(x,y,z=0)=>({x,y,z});
+const base={0:p(0,-.7),11:p(.2,-.5),12:p(-.2,-.5),23:p(.15,0),24:p(-.15,0),14:p(-.45,-.5),16:p(-.45,-.25),13:p(.45,-.5),15:p(.45,-.25)};
+const samples=()=>Array.from({length:10},()=>base);
+test('human rig: calibrated limb lengths retained when direction and observed amplitude change',()=>{const c=rigCalibration(samples());assert.ok(c);const a=rigPose(base,c),b=rigPose({...base,14:p(-.2,-.5,-.4),16:p(-.2,-.5,-.9)},c);const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);assert.ok(Math.abs(d(a[12],a[14])-d(b[12],b[14]))<1e-10);assert.ok(Math.abs(d(a[14],a[16])-d(b[14],b[16]))<1e-10);assert.ok(b[16].z>a[16].z);assert.equal(Math.round(elbow3d(a)),90);});
+test('human rig: no inferred limb after visibility loss; reject mixed neutral orientation',()=>{const image=Array.from({length:33},()=>({x:.5,y:.5,visibility:1})),world=Array(33).fill(null);for(const [k,v] of Object.entries(base))world[k]=v;image[14].visibility=.2;const w=observedWorld(image,world),c=rigCalibration(samples()),a=rigPose(w,c);assert.equal(a[14],undefined);assert.equal(a[16],undefined);assert.equal(elbow3d(a),null);assert.equal(rigCalibration([...samples(),{...base,11:base[12],12:base[11]}]),null);});
+test('human rig: front and profile distinguish projected depth; renderer stays finite',()=>{assert.equal(projectRig(p(1,2,3),'front').x,1);assert.equal(projectRig(p(1,2,3),'side').x,3);const ctx=new Proxy({}, {get(){return (...args)=>{for(const a of args)if(typeof a==='number')assert.ok(Number.isFinite(a));};},set(){return true;}});drawRig(ctx,rigPose(base,rigCalibration(samples())),{view:'three-quarter',trail:[p(0,0),p(1,1)]});});
