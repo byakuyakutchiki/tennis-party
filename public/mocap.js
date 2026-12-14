@@ -20,9 +20,9 @@ function line(a,b,color='#7de0be',width=3){ctx.strokeStyle=color;ctx.lineWidth=w
 function dot(p,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();}
 function skeleton(p,project){for(const [a,b] of BONES)if(p?.[a]&&p?.[b])line(project(p[a]),project(p[b]));for(const j of JOINTS)if(p?.[j])dot(project(p[j]),4,'#ffda65');}
 function paint(now){ctx.fillStyle='#13262f';ctx.fillRect(0,0,1200,480);
- const w=Math.min(380,410*video.videoWidth/video.videoHeight),h=w*video.videoHeight/video.videoWidth,top=(480-h)/2;if(video.readyState>=2&&Number.isFinite(h)){ctx.drawImage(video,0,top,w,h);
- const visible={};for(const j of JOINTS)if(points?.[j]?.visibility>=.65)visible[j]=points[j];skeleton(visible,p=>({x:p.x*w,y:top+p.y*h}));}
- line({x:400,y:0},{x:400,y:480},'#48616a',1);line({x:800,y:0},{x:800,y:480},'#48616a',1);ctx.font='16px system-ui';ctx.fillStyle='#d5e8e2';ctx.fillText('Caméra — image non miroir',18,24);ctx.fillText('Repères — cible 2D',420,24);ctx.fillText('Gauche',420,456);ctx.fillText('Droite',730,456);ctx.fillText('Corps humain — estimation 3D',820,24);
+ const w=Math.min(380,410*video.videoWidth/video.videoHeight),h=w*video.videoHeight/video.videoWidth,top=(480-h)/2;if(video.readyState>=2&&Number.isFinite(h)){ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(video,0,top,w,h);ctx.restore();
+ const visible={};for(const j of JOINTS)if(points?.[j]?.visibility>=.65)visible[j]=points[j];skeleton(visible,p=>({x:(1-p.x)*w,y:top+p.y*h}));}
+ line({x:400,y:0},{x:400,y:480},'#48616a',1);line({x:800,y:0},{x:800,y:480},'#48616a',1);ctx.font='16px system-ui';ctx.fillStyle='#d5e8e2';ctx.fillText('Caméra — vue miroir',18,24);ctx.fillText('Repères — cible 2D',420,24);ctx.fillText('Gauche',420,456);ctx.fillText('Droite',730,456);ctx.fillText('Corps humain — estimation 3D',820,24);
  line(screen({x:-2,y:0}),screen({x:2,y:0}),'#48616a',1);skeleton(normalized,screen);
  if(trial){const age=now-trialStart,p=screen(trial.target);ctx.strokeStyle=Math.abs(age-CONTACT_MS)<=WINDOW_MS?'#e4ff7a':'#77928e';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,RADIUS*74,0,Math.PI*2);ctx.stroke();dot(screen(virtualBall(trial.target,age)),7,'#e4ff7a');}
  ctx.save();ctx.beginPath();ctx.rect(802,32,396,416);ctx.clip();drawRig(ctx,rig,{view:$('rigView').value,hand:$('hand').value,trail:trail.map(x=>x.p)});ctx.restore();if(!rig){ctx.fillStyle='#b8c6c8';ctx.fillText('Rig non calibré ou suivi perdu',820,260);}
