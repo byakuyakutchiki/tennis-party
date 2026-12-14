@@ -13,7 +13,7 @@ $('start').onclick=async()=>{if(active||starting)return;starting=true;controls()
  if(id!==gen){s.getTracks().forEach(t=>t.stop());return;}stream=s;video.srcObject=s;await video.play();if(id!==gen)return;
  active=true;starting=false;lastFrame=-1;lastTime=null;say('Place-toi face à la caméra et calibre le neutre.');controls();raf=requestAnimationFrame(loop);
  }catch(e){if(id===gen){stop();say('Caméra indisponible : '+e.message);}}};
-const screen=p=>({x:750+p.x*102,y:330-p.y*102});
+const screen=p=>({x:750+p.x*86,y:302-p.y*86});
 function line(a,b,color='#7de0be',width=3){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
 function dot(p,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();}
 function skeleton(p,project){for(const [a,b] of BONES)if(p?.[a]&&p?.[b])line(project(p[a]),project(p[b]));for(const j of JOINTS)if(p?.[j])dot(project(p[j]),4,'#ffda65');}
@@ -22,7 +22,7 @@ function paint(now){ctx.fillStyle='#13262f';ctx.fillRect(0,0,1000,480);
  const visible={};for(const j of JOINTS)if(points?.[j]?.visibility>=.65)visible[j]=points[j];skeleton(visible,p=>({x:p.x*w,y:top+p.y*h}));}
  line({x:500,y:0},{x:500,y:480},'#48616a',1);ctx.font='16px system-ui';ctx.fillStyle='#d5e8e2';ctx.fillText('Caméra — image non miroir',18,24);ctx.fillText('Corps articulé — repère joueur',520,24);ctx.fillText('Gauche',520,456);ctx.fillText('Droite',925,456);
  line(screen({x:-2,y:0}),screen({x:2,y:0}),'#48616a',1);skeleton(normalized,screen);
- if(trial){const age=now-trialStart,p=screen(trial.target);ctx.strokeStyle=Math.abs(age-CONTACT_MS)<=WINDOW_MS?'#e4ff7a':'#77928e';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,RADIUS*102,0,Math.PI*2);ctx.stroke();dot(screen(virtualBall(trial.target,age)),7,'#e4ff7a');}
+ if(trial){const age=now-trialStart,p=screen(trial.target);ctx.strokeStyle=Math.abs(age-CONTACT_MS)<=WINDOW_MS?'#e4ff7a':'#77928e';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,RADIUS*86,0,Math.PI*2);ctx.stroke();dot(screen(virtualBall(trial.target,age)),7,'#e4ff7a');}
 }
 function median(a){return [...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];}
 $('calibrate').onclick=()=>{if(!active||trial||calTimer)return;calSamples=[];say('Reste de face, au neutre, pendant 1,5 s.');calTimer=setTimeout(()=>{calTimer=null;const a=calSamples;calSamples=[];if(a.length<15||a.some(x=>x.sign!==a[0].sign)||Math.max(...a.map(x=>x.scale))-Math.min(...a.map(x=>x.scale))>.035){cal=null;normalized=null;say('Calibration instable : recommence de face.');}else{cal={scale:median(a.map(x=>x.scale)),sign:a[0].sign,aspect:a[0].aspect};say('Repère calibré. Choisis un geste et présente une balle.');}controls();},1500);controls();};
