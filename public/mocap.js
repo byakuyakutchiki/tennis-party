@@ -30,6 +30,7 @@ function paint(now){ctx.fillStyle='#13262f';ctx.fillRect(0,0,1200,480);
 function median(a){return [...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];}
 $('calibrate').onclick=()=>{if(!active||trial||calTimer)return;calSamples=[];worldSamples=[];rigCal=null;rig=null;trail=[];say('Reste de face, au neutre, pendant 1,5 s.');calTimer=setTimeout(()=>{calTimer=null;const a=calSamples;calSamples=[];const nextRig=rigCalibration(worldSamples);worldSamples=[];if(a.length<15||a.some(x=>x.sign!==a[0].sign)||Math.max(...a.map(x=>x.scale))-Math.min(...a.map(x=>x.scale))>.035){cal=null;normalized=null;say('Calibration instable : recommence de face.');}else{cal={scale:median(a.map(x=>x.scale)),sign:a[0].sign,aspect:a[0].aspect};rigCal=nextRig;say(rigCal?'Repère et proportions calibrés. Choisis un geste.':'Repère 2D calibré ; rig 3D indisponible, recommence si nécessaire.');}controls();},1500);controls();};
 $('trial').onclick=()=>{if(!cal||!normalized||trial)return;trialStart=performance.now();trial=createTrial($('label').value,$('hand').value,trialStart);$('result').textContent='Prépare ton geste : la balle approche de la cible.';controls();};
+$('hand').onchange=()=>{trail=[];};
 $('cancel').onclick=()=>{trial=null;$('result').textContent='Tentative annulée.';controls();};
 function loop(now){if(!active)return;try{
  if(video.readyState>=2&&video.currentTime!==lastFrame){lastFrame=video.currentTime;const t=performance.now(),r=model.detectForVideo(video,t);points=r.landmarks[0]??null;const world=observedWorld(points,r.worldLandmarks?.[0]);
@@ -39,7 +40,7 @@ function loop(now){if(!active)return;try{
  const fps=lastTime===null?0:1000/Math.max(1,t-lastTime);lastTime=t;$('metrics').textContent=(normalized?'Bassin suivi · coude '+(angle===null?'non suivi':Math.round(angle)+'°'):'Corps non calibré ou perdu')+' · coude 3D estimé '+(a3===null?'—':Math.round(a3)+'°')+' · '+Math.round(fps)+' analyses/s';
  if(trial)trial.update(normalized?.[i+2],t);
  }
- const t=performance.now();if(trial&&t-trialStart>DURATION){const r=trial.finish();trial=null;$('result').textContent=r.candidate?'Passage du poignet proche de la cible · écart temporel '+Math.round(r.candidate.dt)+' ms.':'Pas de passage détecté dans la zone/temps ('+r.frames+' mesures valides).';}
+ const t=performance.now();if(lastTime!==null&&t-lastTime>350){points=null;normalized=null;rig=null;trail=[];if(trial)trial.update(null,t);$('metrics').textContent='Suivi interrompu — aucune posture extrapolée.';}if(trial&&t-trialStart>DURATION){const r=trial.finish();trial=null;$('result').textContent=r.candidate?'Passage du poignet proche de la cible · écart temporel '+Math.round(r.candidate.dt)+' ms.':'Pas de passage détecté dans la zone/temps ('+r.frames+' mesures valides).';}
  paint(t);controls();raf=requestAnimationFrame(loop);
  }catch(e){stop();say('Erreur de suivi : '+e.message);}}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',stop);controls();
