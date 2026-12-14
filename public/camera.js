@@ -16,12 +16,12 @@ async function recStart(){if(rec.state().on||!active||recBusy)return;recBusy=tru
   rec.start();$('rec').textContent='■ Arrêter l’enregistrement';status('Enregistrement synchronisé en cours (horloge du PC ±'+(c.rtt/2).toFixed(1)+' ms).');}
  catch(e){if(traced)post('/api/trace',{on:false}).catch(()=>{});status('Enregistrement impossible : '+e.message);}finally{recBusy=false;controls();}}
 // Arrêt : le dernier segment corps est envoyé et confirmé avant de fermer la trace du jeu ; le bilan réel est affiché.
-async function recStop(){if(!rec.state().on)return;rec.stop();$('rec').textContent='● Enregistrer articulations + jeu';
+async function recStop(){if(!rec.state().on||recBusy)return;recBusy=true;rec.stop();$('rec').textContent='● Enregistrer articulations + jeu';controls();try{
  for(let i=0;i<50&&(rec.state().queue.length||rec.state().busy);i++)await new Promise(r=>setTimeout(r,100));
  const left=rec.state().queue.length;let d=null,err=null;try{d=await post('/api/trace',{on:false});}catch(e){err=e.message;}
- status(left||err?'⚠ Arrêt incomplet : '+[left?left+' segment(s) corps non confirmé(s)':'',err??''].filter(Boolean).join(' · '):'Enregistrement arrêté : corps '+rec.state().sent+' segment(s) confirmé(s), jeu '+d.files+' fichier(s).');}
+ status(left||err?'⚠ Arrêt incomplet : '+[left?left+' segment(s) corps non confirmé(s)':'',err??''].filter(Boolean).join(' · '):'Enregistrement arrêté : corps '+rec.state().sent+' segment(s) confirmé(s), jeu '+d.files+' fichier(s).');}finally{recBusy=false;controls();}}
 // Bail : sans signe de vie de cette page pendant 15 s (fermeture brutale), le serveur ferme lui-même la trace du jeu.
-setInterval(()=>{if(rec.state().on)post('/api/trace',{on:true}).catch(()=>{});},5000);
+setInterval(()=>{if(rec.state().on)post('/api/trace',{on:true,beat:true}).catch(()=>{});},5000);
 setInterval(()=>{if(rec.state().on)sync.sync();rec.tick();},10000);
 const post=async(path,data)=>{if(!host)throw Error('Hôte indisponible');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,...data}),signal:AbortSignal.timeout(2000)});const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;};
 function controls(){const fresh=active&&current&&performance.now()-current.at<250&&!calTimer;$('start').disabled=active||starting;$('stop').disabled=!active&&!starting;$('center').disabled=!fresh;$('left').disabled=!fresh||refs.center===undefined;$('right').disabled=!fresh||refs.left===undefined;$('enable').disabled=!fresh||!refs.cal||enabled;$('assist').disabled=!host;$('rec').disabled=!active&&!rec.state().on||recBusy;}

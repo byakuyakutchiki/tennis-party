@@ -103,3 +103,13 @@ test('server: game trace closes itself without heartbeat from the camera window,
  performance.now=()=>realNow()+16000;try{await new Promise(r=>setTimeout(r,80));}finally{performance.now=realNow;}
  assert.equal(app.g.traceOn,false);
 });
+test('server: a late heartbeat only extends an open trace and never reopens one after stop (0031-G)',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'synchro-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const url='http://localhost:'+app.server.address().port,post=(p,d)=>fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+ const host=await (await fetch(url+'/api/host')).json();
+ assert.equal((await post('/api/trace',{admin:host.admin,on:true,beat:true})).status,409);assert.ok(!app.g.traceOn);
+ await post('/api/trace',{admin:host.admin,on:true});assert.equal((await post('/api/trace',{admin:host.admin,on:true,beat:true})).status,200);assert.equal(app.g.traceOn,true);
+ await post('/api/trace',{admin:host.admin,on:false});
+ assert.equal((await post('/api/trace',{admin:host.admin,on:true,beat:true})).status,409);assert.ok(!app.g.traceOn);
+});
