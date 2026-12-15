@@ -26,7 +26,7 @@ export function cameraView(p,view='front'){
 }
 export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand='right',trail=[],debug=false}={}){
  if(!pose)return;
- const q={};for(const [id,p] of Object.entries(pose)){const a=cameraView(p,view);q[id]={x:cx+a.x*scale,y:cy-a.y*scale,d:a.d};}
+ const q={};for(const [id,p] of Object.entries(pose)){if(!p)continue;const a=cameraView(p,view);q[id]={x:cx+a.x*scale,y:cy-a.y*scale,d:a.d};}
  const proj=p=>{const a=cameraView(p,view);return {x:cx+a.x*scale,y:cy-a.y*scale,d:a.d};};
  const ellipse=(p,rx,ry,angle,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(p.x,p.y,Math.max(.5,rx),Math.max(.5,ry),angle,0,Math.PI*2);ctx.fill();};
  const stroke=(a,b,color,width)=>{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();};
