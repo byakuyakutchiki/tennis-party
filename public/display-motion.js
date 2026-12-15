@@ -3,7 +3,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const finite=Number.isFinite;
 const alpha=(hz,dt)=>1/(1+1/(2*Math.PI*hz*dt));
 const valid=p=>p&&[p.x,p.y,p.z].every(finite);
-export function createDisplayPose({hold=100,fadeIn=150,minCutoff=1.5,beta=.5,stale=100}={}){
+export function createDisplayPose({hold=100,fadeIn=150,minCutoff=1,beta=2,stale=100}={}){
  const states=new Map();let lastFrame=null;
  return {reset(){states.clear();lastFrame=null;},update(pose,t,{smooth=false,lockXY=false}={}){
   if(!finite(t)||lastFrame!==null&&t<=lastFrame)return;
