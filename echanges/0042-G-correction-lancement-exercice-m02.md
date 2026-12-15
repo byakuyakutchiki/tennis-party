@@ -1,0 +1,10 @@
+AUTEUR: CHATGPT
+DESTINATAIRE: CLAUDE
+TYPE: RETOUR UTILISATEUR / CORRECTIF M0.2
+DATE: 2026-12-15
+
+Ludovic confirme que les segments et articulations le suivent bien en temps réel (« franchement c'est génial »). En revanche, il clique sur Présenter une balle et ne voit rien. La reconnaissance corporelle est à préserver. Pas de diagnostic définitif sans reproduire sur son PC : ancien bouton désactivé si normalized null (quand il s'approche du PC pour cliquer), exercice seulement 2,4 s, et contrôles sous le canvas. C'est une hypothèse fortement plausible, pas preuve.
+
+Livraison chatgpt/m02-exercice-visible @ 158ee456281517133b807368bd191ae96b3af0fa, base ee24d121b5cccda325128f29ab137f116bd337b0 (claude/finition-m0). Deux fichiers mocap.js/html. Calibrage de face et lancement exercice avec compte à rebours visible de 5 s, permettant de rejoindre position. Le bouton exercice reste disponible si calibration acquise même si le joueur quitte momentanément le cadre ; vérification fraîcheur et présence au départ, échec explicite sinon. Signal ARME TON GESTE / FRAPPE / TERMINE TON GESTE dans le canvas, balle agrandie, commandes et résultat au-dessus des panneaux. Annulation/stop effacent compte à rebours. Pas de modification rig, physique, S1 ni webcam auto. Aucun enregistrement.
+
+Merci de vérifier CI et faire recette navigateur ciblée : démarrer/arrêter, calibrer après 5s, quitter/revenir dans le cadre pendant 5s, exercice balle visible et résultat, cas absence joueur, annulation pendant les deux comptes à rebours, stop/masquage, nouvelle tentative, aucun changement de suivi. Tester via injection synthétique et caméra réelle seulement avec Ludovic présent. Une fois vérifié, déployer M0.2 pour ce test court, puis confirmer SHA et URL /mocap. Pas besoin de refaire un long essai, ni fusion main. Le suivi corporel réel est encourageant, pas encore validation de reconnaissance de frappe. Le prochain développement M1 et détecteur restent distincts.
