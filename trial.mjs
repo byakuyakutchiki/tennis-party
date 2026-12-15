@@ -21,11 +21,11 @@ const measured=(e,k)=>k==='orientation'?[e.alpha,e.beta,e.gamma].every(Number.is
  [e.rotation?.alpha,e.rotation?.beta,e.rotation?.gamma].every(Number.isFinite)&&[e.acceleration,e.gravity].some(v=>[v?.x,v?.y,v?.z].every(Number.isFinite));
 const visible=(f,hand)=>[1,2,13,14,hand==='left'?5:6].every(j=>f.c[4*j+3]>=.5); // shoulders, hips, dominant wrist (JOINTS order)
 export function createTrials({write,clock=()=>performance.now(),id=()=>randomBytes(8).toString('hex')}){
- let t=null;
+ let t=null;const collectionIds=new Map();
  const quality=()=>{if(t.started==null)return {coverageMs:0,ratio:0,phaseCoverage:{}};let lo=t.started,common=0,duration=0;const phaseCoverage={};
   for(const [phase,ms] of TRIAL_PHASES){const hi=lo+ms;if(phase!=='countdown'){const n=coverage(t,lo,Math.min(hi,t.ended??clock()));phaseCoverage[phase]=Math.round(100*n/ms);common+=n;duration+=ms;}lo=hi;}
   return {coverageMs:Math.round(common),ratio:common/duration,phaseCoverage};};
- const manifest=(status,now)=>({schema:1,kind:'trial',trialId:t.id,label:t.label,hand:t.hand,slot:t.slot,status,created:t.created,started:t.started??null,ended:t.ended??null,phases:t.phases,recordedAt:now,counts:counts(t),files:[...t.files],swings:t.swings,...quality()});
+ const manifest=(status,now)=>({schema:1,kind:'trial',trialId:t.id,label:t.label,hand:t.hand,mode:t.mode,slot:t.slot,status,created:t.created,started:t.started??null,ended:t.ended??null,phases:t.phases,recordedAt:now,counts:counts(t),files:[...t.files],swings:t.swings,...quality()});
  const mark=(phase,now)=>{t.phase=phase;t.phases.push({phase,t:now});};
  const terminal=()=>!t||['complete','incomplete','cancelled','error'].includes(t.phase);
  const finish=(status,now,reason=null)=>{
@@ -45,7 +45,7 @@ export function createTrials({write,clock=()=>performance.now(),id=()=>randomByt
   for(const [phase,ms] of TRIAL_PHASES){end+=ms;if(now<end){if(t.phase!==phase)mark(phase,now);return;}}
   t.ended=end;mark('settling',now);
  };
- const view=()=>{progress();if(!t)return null;return {id:t.id,label:t.label,hand:t.hand,slot:t.slot,phase:t.phase,ready:ready(t,clock()),counts:counts(t),started:t.started??null,ended:t.ended??null,remainingMs:t.phase==='countdown'?Math.max(0,t.started+5000-clock()):null,result:t.result??null};};
+ const view=()=>{progress();if(!t)return null;return {id:t.id,label:t.label,hand:t.hand,mode:t.mode,slot:t.slot,phase:t.phase,ready:ready(t,clock()),counts:counts(t),started:t.started??null,ended:t.ended??null,remainingMs:t.phase==='countdown'?Math.max(0,t.started+5000-clock()):null,result:t.result??null};};
  const usable=()=>{progress();return !terminal();};
  const add=(k,times,now)=>{
   for(const x of times)if(Number.isFinite(x)&&x>=t.created&&x<=now+100&&x<=(t.ended??now+100))t.timestamps[k].push(x);
@@ -53,12 +53,12 @@ export function createTrials({write,clock=()=>performance.now(),id=()=>randomByt
  };
  return {
   view,progress,active:usable,
-  context(){return usable()?{trialId:t.id,label:t.label,hand:t.hand,phase:t.phase}:null;},
+  context(){return usable()?{trialId:t.id,label:t.label,hand:t.hand,trialMode:t.mode,phase:t.phase}:null;},
   player(serial){return usable()&&t.serial===serial?view():null;},
   owns(serial){return usable()&&t.serial===serial;},
-  prepare({label,hand,slot,serial}){if(usable())bad('Termine ou annule la tentative précédente');if(!TRIAL_LABELS.includes(label)||!['left','right'].includes(hand)||!Number.isInteger(slot)||!Number.isInteger(serial))bad('Paramètres d’essai invalides',400);
-   const now=clock(),next={id:id(),label,hand,slot,serial,created:now,phase:'preflight',phases:[{phase:'preflight',t:now}],timestamps:Object.fromEntries(keys.map(k=>[k,[]])),files:new Set(),swings:0};const prior=t;t=next;
-   try{write('trial',id(),manifest('preflight',now));}catch(e){t=prior;throw e;}return view();
+  prepare({label,hand,slot,serial,mode='play'}){if(usable())bad('Termine ou annule la tentative précédente');if(!TRIAL_LABELS.includes(label)||!['left','right'].includes(hand)||!Number.isInteger(slot)||!Number.isInteger(serial)||!['collect','play'].includes(mode))bad('Paramètres d’essai invalides',400);
+   const now=clock(),next={id:id(),label,hand,mode,slot,serial,created:now,phase:'preflight',phases:[{phase:'preflight',t:now}],timestamps:Object.fromEntries(keys.map(k=>[k,[]])),files:new Set(),swings:0};const prior=t;t=next;
+   try{write('trial',id(),manifest('preflight',now));}catch(e){t=prior;throw e;}if(mode==='collect')collectionIds.set(t.id,serial);return view();
   },
   start(trialId){if(!usable()||t.id!==trialId||!ready(t,clock()))bad('Pré-vol incomplet : attendre les trois flux du même essai');t.started=clock();mark('countdown',t.started);return view();},
   cancel(trialId,reason='Annulé'){if(usable()&&t.id===trialId)finish('cancelled',clock(),reason);return view();},
@@ -68,6 +68,7 @@ export function createTrials({write,clock=()=>performance.now(),id=()=>randomByt
   body(c,file){if(!usable()||c.trialId!==t.id||c.hand!==t.hand||!acceptedClock(c.clock)||t.files.has(file))return;
    add('body',c.frames.filter(f=>visible(f,t.hand)).map(f=>c.clock.origin+c.clock.offset+f.t),clock());t.files.add(file);},
   game(samples,file){if(!usable()||t.files.has(file))return;const ts=samples.filter(s=>s.trialId===t.id).map(s=>s.t);if(ts.length){add('game',ts,clock());t.files.add(file);}},
+  collectOnly(serial,clientTrialId){return (usable()&&t.serial===serial&&t.mode==='collect')||(validId(clientTrialId)&&collectionIds.get(clientTrialId)===serial);},
   swing(serial){if(usable()&&t.serial===serial&&t.started!=null&&clock()>=t.started+5000&&clock()<= (t.ended??Infinity))t.swings++;},
  };
 }

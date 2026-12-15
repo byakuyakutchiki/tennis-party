@@ -59,7 +59,7 @@ function trialControls(){
  $('trialPrepare').disabled=!active||!rec.state().on||recBusy||trialBusy||!!guided;
  $('trialStart').disabled=!active||!rec.state().on||recBusy||trialBusy||!guided?.ready;
  $('trialCancel').disabled=trialBusy||!guided;
- $('trialLabel').disabled=!!guided;$('hand').disabled=!!guided;
+ $('trialLabel').disabled=!!guided;$('trialMode').disabled=!!guided;$('hand').disabled=!!guided;
 }
 function applyTrial(t){
  const next=trialLive(t)?t:null,changed=next?.id!==guided?.id;guided=next;
@@ -67,18 +67,20 @@ function applyTrial(t){
  const cues={preflight:t?.ready?'PRÊT — lance l’essai':'VÉRIFICATION DES 3 FLUX',countdown:'PRÉPARE-TOI — '+Math.ceil((t?.remainingMs??0)/1000),neutral:'AU NEUTRE',prepare:'ARME TON GESTE',hit:'FRAPPE !',recover:'TERMINE TON GESTE',settling:'VÉRIFICATION DES FICHIERS',complete:'CAPTURE COMPLÈTE',incomplete:'CAPTURE INCOMPLÈTE',cancelled:'ESSAI ANNULÉ',error:'ERREUR D’ENREGISTREMENT'};
  if(t?.label==='rest')for(const k of ['prepare','hit','recover'])cues[k]='RESTE IMMOBILE';
  if(t?.label==='noise')for(const k of ['prepare','hit','recover'])cues[k]='DÉPLACE-TOI SANS FRAPPER';
- $('trialCue').textContent=t?cues[t.phase]??'En attente':'En attente';
+ const cue=$('trialCue'),message=t?cues[t.phase]??'En attente':'En attente';if(cue.textContent!==message)cue.textContent=message;cue.dataset.phase=t?.phase??'idle';cue.dataset.ready=String(!!t?.ready);
  $('trialEvidence').textContent=t?'Téléphone : '+t.counts.motion+' mouv. / '+t.counts.orientation+' orient. · Corps : '+t.counts.body+' images valides · Jeu : '+t.counts.game+' états confirmés':'Téléphone — · Corps — · Jeu —';
  $('trialResult').textContent=trialError|| (t?.result?(t.result.reason??'Trois flux présents et synchronisés')+' · '+t.result.coverageMs+' ms communes · '+t.result.swings+' commande(s) de frappe.':'');
+ const quality=$('trialQuality'),coverage=t?.result?.phaseCoverage;quality.hidden=!coverage||!Object.keys(coverage).length;quality.textContent=coverage?Object.entries({neutral:'Neutre',prepare:'Préparation',hit:'Frappe',recover:'Fin du geste'}).map(([k,label])=>label+' '+(coverage[k]??0)+' %').join(' · '):'';
  trialControls();
 }
 async function trialAction(action){
  if(trialBusy)return;trialBusy=true;trialVersion++;trialError='';trialControls();
- try{const d=await post('/api/trial',{action,trialId:guided?.id,label:$('trialLabel').value,hand:$('hand').value});applyTrial(d.trial);}
+ try{const d=await post('/api/trial',{action,trialId:guided?.id,label:$('trialLabel').value,hand:$('hand').value,mode:$('trialMode').value});applyTrial(d.trial);}
  catch(e){trialError='⚠ '+e.message;$('trialResult').textContent=trialError;}finally{trialBusy=false;trialControls();}
 }
+$('fullCamera').onclick=()=>document.fullscreenElement?document.exitFullscreen().catch(e=>status(e.message)):document.documentElement.requestFullscreen().catch(e=>status(e.message));
 $('trialPrepare').onclick=()=>trialAction('prepare');$('trialStart').onclick=()=>trialAction('start');$('trialCancel').onclick=()=>trialAction('cancel');
 setInterval(async()=>{if(!host||trialBusy||trialPollBusy)return;trialPollBusy=true;const version=trialVersion;
- try{const d=await post('/api/trial',{action:'status'});if(version===trialVersion&&!trialBusy)applyTrial(d.trial);}catch(e){if(guided){$('trialCue').textContent='⚠ Connexion essai perdue';$('trialStart').disabled=true;}}finally{trialPollBusy=false;}
+ try{const d=await post('/api/trial',{action:'status'});if(version===trialVersion&&!trialBusy)applyTrial(d.trial);}catch(e){if(guided){$('trialCue').textContent='⚠ Connexion essai perdue';$('trialCue').dataset.phase='disconnected';$('trialStart').disabled=true;}}finally{trialPollBusy=false;}
 },350);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{if(rec.state().on&&host)navigator.sendBeacon('/api/trace',new Blob([JSON.stringify({admin:host.admin,on:false})],{type:'application/json'}));generation++;active=false;stream?.getTracks().forEach(t=>t.stop());model?.close();});controls();

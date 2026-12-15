@@ -77,7 +77,7 @@ export function auditer({phone,body,game,trials=[],nonSynchro=0}){
   let g=null;for(const x of samples)if(same(x)&&(!g||Math.abs(x.t-t)<Math.abs(g.t-t)))g=x;
   const scoped=id?intersection(intersection(couverture(motion.filter(same).map(e=>e.ts),100),couverture(frames.filter(same).map(e=>e.ts),150)),couverture(samples.filter(same).map(e=>e.t),100)):commun;
   const attendu=(WIN[1]-WIN[0])/1000*30;
-  return {label:labels.size===1?[...labels][0]:null,transition:labels.size>1,resultat:arrivee.reason,acceptee:arrivee.reason==='return'||arrivee.reason==='serve',
+  return {label:labels.size===1?[...labels][0]:null,transition:labels.size>1,resultat:arrivee.reason,...(arrivee.window||arrivee.applied===false?{appliquee:arrivee.applied!==false,zoneFrappe:arrivee.window?.status??null,profondeurSigneePx:r(arrivee.window?.depth),avanceSurZoneMs:r(arrivee.window?.etaMs)}:{}),acceptee:arrivee.reason==='return'||arrivee.reason==='serve',
    couvertureCorpsPct:r(Math.min(100,f.length/attendu*100)),epaulesVisiblesPct:r((vis(f,11)!==null?Math.min(vis(f,11),vis(f,12)):0)*100),poignetVisiblePct:r((vis(f,wristFor)??0)*100),troisFlux:scoped.some(([a,b])=>t+WIN[0]>=a&&t+WIN[1]<=b),...(id?{trialId:id,contexteEssaiExact:arrivee.trialId===id}:{}),
    rotationTroncPreparationDeg:pre.length>1?r(dAngle(yaw(pre[0]),yaw(pre.at(-1)))):null,
    poignetLateralM:ext(fwr,x=>x.w[J(wristFor)*3]),poignetProfondeurM:ext(fwr,x=>x.w[J(wristFor)*3+2]),
@@ -89,7 +89,7 @@ export function auditer({phone,body,game,trials=[],nonSynchro=0}){
  const parLabel={};
  for(const k of ['forehand','backhand','serve','smash','rest','noise','play']){const e=envois.filter(x=>x.label===k),gs=gestes.filter(x=>x.label===k);if(!e.length&&!gs.length)continue;
   const ok=gs.filter(x=>x.troisFlux&&x.couvertureCorpsPct>=60&&x.epaulesVisiblesPct>=60);
-  parLabel[k]={envois:e.length,apparies:gs.length,acceptes:gs.filter(x=>x.acceptee).length,refuses:gs.filter(x=>!x.acceptee).length,exploitablesTroisFlux:ok.length,
+  parLabel[k]={envois:e.length,apparies:gs.length,acceptes:gs.filter(x=>x.acceptee).length,refuses:gs.filter(x=>!x.acceptee&&x.appliquee!==false).length,...(gs.some(x=>x.appliquee===false)?{collecteesSansJeu:gs.filter(x=>x.appliquee===false).length}:{}),exploitablesTroisFlux:ok.length,
    medianes:Object.fromEntries(['rotationTroncPreparationDeg','poignetLateralM','poignetProfondeurM','picGyroDegS','picGyroAvantArriveeMs'].map(c=>[c,q(ok.map(x=>x[c]).filter(Number.isFinite),.5)]))};}
 
  return {
@@ -104,7 +104,7 @@ export function auditer({phone,body,game,trials=[],nonSynchro=0}){
    const gs=game.filter(x=>names.has(x.file)).flatMap(x=>x.samples.filter(s=>s.trialId===t.trialId).map(s=>s.t));
    const perPhase={};let lo=f?.started,verified=0;
    if(Number.isFinite(lo))for(const [phase,msPhase] of TRIAL_PHASES){const hi=lo+msPhase;if(phase!=='countdown'){const clip=ts=>ts.filter(x=>x>=lo&&x<=Math.min(hi,f.ended??hi));const windows=[couverture(clip(ms),100),couverture(clip(os),150),couverture(clip(bs),150),couverture(clip(gs),100)];const n=duree(windows.reduce(intersection));verified+=n;perPhase[phase]=Math.round(100*n/msPhase);}lo=hi;}
-   return {trialId:t.trialId,label:t.label,hand:t.hand,statut:f?.status??'non-finalise',couvertureMs:f?.coverageMs??0,couvertureParPhase:f?.phaseCoverage??null,commandes:f?.swings??null,couvertureVerifieeMs:Math.round(verified),couvertureVerifieeParPhase:perPhase,fichiersManquants:[...names].filter(name=>![...phone,...body,...game].some(x=>x.file===name)).length};
+   return {trialId:t.trialId,label:t.label,hand:t.hand,mode:t.mode??'play',statut:f?.status??'non-finalise',couvertureMs:f?.coverageMs??0,couvertureParPhase:f?.phaseCoverage??null,commandes:f?.swings??null,couvertureVerifieeMs:Math.round(verified),couvertureVerifieeParPhase:perPhase,fichiersManquants:[...names].filter(name=>![...phone,...body,...game].some(x=>x.file===name)).length};
   })}:{}),
   inventaire:{segmentsTelephoneSynchro:phone.length,segmentsTelephoneNonSynchroExclus:nonSynchro,segmentsCorps:body.length,segmentsJeu:game.length,imagesCorps:frames.length,evenementsJeu:events.length,
    couvertureS:{telephone:r(duree(cPhone)/1000),corps:r(duree(cBody)/1000),jeu:r(duree(cGame)/1000),troisFlux:r(duree(commun)/1000)}},

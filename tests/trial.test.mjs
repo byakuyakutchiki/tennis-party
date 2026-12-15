@@ -107,3 +107,43 @@ test('M1 HTTP: local admin only, preflight blocks, request ID and before-ball st
  const event=data.flatMap(x=>x.events).find(x=>x.requestId===rid);assert.equal(event.clientTrialId,trial.id);assert.equal(event.before.ph,'ready');assert.equal(event.reason,'serve');
  assert.equal((await (await post('/api/trial',{admin,action:'status'})).json()).trial.phase,'cancelled');
 });
+test('M1.1: collection-only requests never mutate match, including late requests, while normal match resumes',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'m11-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const url='http://127.0.0.1:'+app.server.address().port,post=(p,d)=>fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+ const {admin}=await (await fetch(url+'/api/host')).json();await post('/api/reset',{admin,mode:'solo'});
+ const j=await (await post('/api/join',{pin:'123456',name:'J'})).json();await post('/api/trace',{on:true,admin});
+ assert.equal((await post('/api/trial',{admin,action:'prepare',label:'rest',hand:'right',mode:'invalid'})).status,400);
+ const {trial}=await (await post('/api/trial',{admin,action:'prepare',label:'rest',hand:'right',mode:'collect'})).json();
+ assert.equal(trial.mode,'collect');const phoneTrial=(await (await post('/api/trial-phone',{token:j.token})).json()).trial;assert.equal(phoneTrial.mode,'collect');
+ const state=()=>JSON.stringify([app.g.phase,app.g.ball,app.g.score,app.g.lastHit,app.g.strokes,app.g.inputs]);
+ const before=state(),rid='1111111111111111';
+ const r=await (await post('/api/swing',{token:j.token,requestId:rid,trialId:trial.id})).json();assert.equal(r.reason,'recorded');assert.equal(r.applied,false);assert.equal(r.hit,false);assert.equal(state(),before);
+ // The playing phone may have not polled trial metadata yet. Still no match action.
+ assert.equal((await (await post('/api/swing',{token:j.token})).json()).reason,'recorded');assert.equal(state(),before);
+ await post('/api/trial',{admin,action:'cancel',trialId:trial.id});
+ const late=await (await post('/api/swing',{token:j.token,trialId:trial.id})).json();assert.equal(late.reason,'recorded');assert.equal(state(),before);
+ const normal=await (await post('/api/swing',{token:j.token})).json();assert.equal(normal.reason,'serve');assert.equal(normal.applied,undefined);assert.equal(app.g.phase,'playing');
+ await post('/api/trace',{on:false,admin});
+ const data=readdirSync(dir).filter(f=>f.startsWith('game-')).map(f=>JSON.parse(readFileSync(join(dir,f),'utf8')));
+ const event=data.flatMap(x=>x.events).find(x=>x.requestId===rid);assert.equal(event.applied,false);assert.equal(event.trialMode,'collect');assert.equal(event.before.ph,'ready');assert.equal(event.window.status,'inactive');
+});
+test('M1.1: T0 window on actual server reports signed early/late depth before unchanged swing decision',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'m11-t0-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const url='http://127.0.0.1:'+app.server.address().port,post=(p,d)=>fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+ assert.equal((await fetch(url+'/strike-window.js')).status,200);
+ const {admin}=await (await fetch(url+'/api/host')).json();
+ await post('/api/reset',{admin,mode:'solo'});const j=await (await post('/api/join',{pin:'123456',name:'J'})).json();await post('/api/trace',{on:true,admin});
+ app.g.phase='playing';app.g.ball={x:300,y:270,vx:-400,vy:0};app.g.paddles=[270,270];
+ const r=await (await post('/api/swing',{token:j.token})).json();assert.equal(r.reason,'too_far');assert.equal(r.window.status,'early');assert.ok(r.window.etaMs>0);
+ await post('/api/trace',{on:false,admin});
+ const files=readdirSync(dir).filter(f=>f.startsWith('game-')).map(f=>JSON.parse(readFileSync(join(dir,f),'utf8')));
+ const e=files.flatMap(x=>x.events).find(e=>e.kind==='swing');assert.equal(e.window.status,'early');assert.equal(e.before.b[0]-100,Math.round(e.window.depth*10)/10);
+});
+test('M1.1: collection-only is counted separately from rejected game shots in audit',()=>{
+ const rid='fedcba0987654321',id='0000000000000001';
+ const p=phone(id,1000,1900);p.events.push({kind:'marker',marker:'swing',t:900,info:'envoi',requestId:rid});
+ const data=charger([{name:'smash-file',data:p},{name:'game-file',data:{samples:[],events:[{kind:'swing',t:1902,requestId:rid,clientTrialId:id,reason:'recorded',applied:false,window:{status:'inactive',depth:380,etaMs:null}}]}}]);
+ const a=auditer(data);assert.equal(a.gestes.parEtiquette.smash.collecteesSansJeu,1);assert.equal(a.gestes.parEtiquette.smash.refuses,0);assert.equal(a.gestes.detail[0].zoneFrappe,'inactive');assert.equal(a.gestes.detail[0].appliquee,false);
+});

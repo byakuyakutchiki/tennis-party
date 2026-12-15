@@ -1,1 +1,72 @@
-<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tennis Party — laboratoire caméra</title><link rel="stylesheet" href="/style.css"><main style="max-width:760px;margin:auto;padding:16px"><h1>Laboratoire caméra V0</h1><p>PC uniquement. Caméra facultative, traitement local, aucune vidéo enregistrée. Place la caméra face à toi, corps entier visible, espace dégagé. Garde cette fenêtre visible pendant l'essai.</p><button id="start">Autoriser et démarrer</button> <button id="stop" disabled>Arrêter</button><p id="status" role="status">Caméra arrêtée.</p><p><button id="rec" disabled>● Enregistrer articulations + jeu</button> <span id="recStatus" role="status">Enregistrement arrêté.</span><br><small>Enregistre sur ce PC les coordonnées de 23 articulations (sans le visage) et l’état du jeu, jamais l’image. Lance aussi l’enregistrement sur le téléphone pour ses capteurs.</small></p><section style="border:1px solid #68778a;border-radius:12px;padding:12px;margin:12px 0"><h2 style="margin:0 0 8px">M1 — Essais synchronisés</h2><p>Active la caméra, REC articulations + jeu et REC sur la manette. Choisis ensuite le geste.</p><label>Geste à réaliser <select id="trialLabel"><option value="forehand">Coup droit</option><option value="backhand">Revers</option><option value="serve">Service</option><option value="smash">Smash (geste seulement)</option><option value="rest">Repos immobile</option><option value="noise">Déplacement sans frappe</option></select></label><p><button id="trialPrepare" disabled>Préparer un essai</button> <button id="trialStart" disabled>Lancer</button> <button id="trialCancel" disabled>Annuler</button></p><p id="trialCue" role="status" style="font-size:clamp(20px,4vw,36px);font-weight:bold;margin:8px 0">En attente</p><p id="trialEvidence">Téléphone — · Corps — · Jeu —</p><p id="trialResult" role="status"></p></section><video id="video" playsinline muted hidden></video><canvas id="preview" width="640" height="360" style="width:100%;height:auto"></canvas><p>Image caméra non miroir : ta droite apparaît normalement à gauche de l’image.</p><label>Main dominante <select id="hand"><option value="right">Droite</option><option value="left">Gauche</option></select></label><p>Clique sur chaque bouton : tu as 3 secondes pour prendre la position demandée, puis reste immobile.</p><button id="center" disabled>1. Centre</button> <button id="left" disabled>2. Mon pas gauche</button> <button id="right" disabled>3. Mon pas droite</button><p id="axis">En attente de calibration.</p><button id="enable" disabled>Activer placement caméra (solo)</button> <button id="assist" disabled>Revenir au placement assisté</button><p>La main dominante et la position du bras guident l'avatar. Ce n'est pas encore une reconnaissance automatique du coup droit ou du revers.</p><script type="module" src="/camera.js"></script></main></html>
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tennis Party — Essais synchronisés</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.camera-lab{width:100%;max-width:none;padding:clamp(12px,2vw,28px)}
+.camera-lab h1{letter-spacing:-.045em}
+.camera-lab button:disabled,.camera-lab select:disabled{opacity:.5;cursor:default}
+.camera-lab select{font:inherit;background:#203d39;color:white;border:1px solid #58716b;border-radius:10px;padding:10px;max-width:100%}
+.camera-lab .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.camera-lab .toolbar p{margin:0}
+.camera-lab .trial-panel{background:#172a2c;border:1px solid #405954;border-radius:16px;padding:clamp(14px,2vw,26px);margin:14px 0}
+.camera-lab h2{margin:0 0 12px;font-size:clamp(22px,2vw,32px)}
+.camera-lab .trial-actions{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0}
+.camera-lab .trial-actions label{display:grid;gap:6px;color:#cad9d2}
+#trialStart:not(:disabled){background:var(--lime);color:#15281d;font-weight:800}
+#trialCue{display:flex;align-items:center;justify-content:center;text-align:center;min-height:1.55em;padding:.2em .12em;margin:12px 0;border-radius:12px;background:#102123;color:#eff8f2;font-size:clamp(28px,5.5vw,100px);font-weight:850;line-height:1.12;letter-spacing:-.035em;overflow-wrap:normal;word-break:normal;text-wrap:balance}
+#trialCue[data-phase="countdown"],#trialCue[data-phase="prepare"]{background:#433711;color:#ffe69a;font-size:clamp(32px,7vw,138px)}
+#trialCue[data-phase="neutral"],#trialCue[data-phase="recover"]{background:#183c46;color:#d2f8ff;font-size:clamp(32px,6.6vw,128px)}
+#trialCue[data-phase="hit"]{background:#d8f56a;color:#14261d;font-size:clamp(40px,10vw,180px)}
+#trialCue[data-phase="complete"],#trialCue[data-phase="preflight"][data-ready="true"]{background:#254c35;color:#e3ffc7}
+#trialCue[data-phase="incomplete"],#trialCue[data-phase="cancelled"],#trialCue[data-phase="error"],#trialCue[data-phase="disconnected"]{background:#432525;color:#ffdddd}
+#trialEvidence,#trialResult{font-size:clamp(15px,1.35vw,22px);margin:9px 0;color:#d2e3db}
+#trialQuality{font-size:clamp(14px,1.2vw,20px);color:#d2e3db;margin:8px 0}
+.camera-lab .calibration{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:22px;align-items:start}
+.camera-lab #preview{width:100%;height:auto;max-height:42vh}
+.camera-lab .calibration p{margin:8px 0}
+@media(max-width:850px){.camera-lab .calibration{grid-template-columns:1fr}}
+</style>
+<main class="camera-lab">
+<header>
+  <div><h1>Essais synchronisés</h1><p>Caméra locale · aucune vidéo enregistrée</p></div>
+  <div class="toolbar"><button id="fullCamera">Plein écran</button><button id="start">Autoriser et démarrer</button><button id="stop" disabled>Arrêter</button></div>
+</header>
+<p id="status" role="status">Caméra arrêtée.</p>
+<div class="toolbar">
+  <button id="rec" disabled>● Enregistrer articulations + jeu</button><span id="recStatus" role="status">Enregistrement arrêté.</span>
+</div>
+<section class="trial-panel">
+  <h2>Préparer un essai</h2>
+  <div class="trial-actions">
+    <label>Geste à réaliser <select id="trialLabel">
+      <option value="forehand">Coup droit</option><option value="backhand">Revers</option><option value="serve">Service</option><option value="smash">Smash (geste seulement)</option><option value="rest">Repos immobile</option><option value="noise">Déplacement sans frappe</option>
+    </select></label>
+    <label>Mode <select id="trialMode"><option value="collect">Collecte seule (frappes sans effet)</option><option value="play">Avec le match (frappes actives)</option></select></label>
+    <label>Main dominante <select id="hand"><option value="right">Droite</option><option value="left">Gauche</option></select></label>
+    <button id="trialPrepare" disabled>Préparer</button>
+    <button id="trialStart" disabled>Lancer</button>
+    <button id="trialCancel" disabled>Annuler</button>
+  </div>
+  <p id="trialCue" role="status" aria-live="polite" data-phase="idle">En attente</p>
+  <p id="trialEvidence">Téléphone — · Corps — · Jeu —</p>
+  <p id="trialResult" role="status"></p><p id="trialQuality" hidden></p>
+  <p>Active REC sur la caméra et sur le téléphone. La collecte seule enregistre les commandes de frappe sans les appliquer au match.</p>
+</section>
+<div class="calibration">
+  <div><video id="video" playsinline muted hidden></video><canvas id="preview" width="640" height="360"></canvas>
+  <p>Image caméra non miroir : ta droite apparaît normalement à gauche de l’image.</p></div>
+  <section><h2>Placement caméra (facultatif)</h2>
+    <p>Place la caméra face à toi, corps entier visible. Garde cette fenêtre visible pendant l'essai.</p>
+    <p>Prends la position demandée dans les 3 secondes après le clic, puis reste immobile.</p>
+    <div class="toolbar"><button id="center" disabled>1. Centre</button><button id="left" disabled>2. Mon pas gauche</button><button id="right" disabled>3. Mon pas droite</button></div>
+    <p id="axis">En attente de calibration.</p>
+    <div class="toolbar"><button id="enable" disabled>Activer placement caméra (solo)</button><button id="assist" disabled>Revenir au placement assisté</button></div>
+    <p>Le suivi guide l'avatar, sans reconnaissance automatique du geste.</p>
+  </section>
+</div>
+<script type="module" src="/camera.js"></script>
+</main>
+</html>

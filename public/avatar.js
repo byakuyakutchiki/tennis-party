@@ -1,3 +1,4 @@
+import {strikeWindow,windowBounds} from './strike-window.js';
 // P0: perspective presentation of the existing 2D arcade court, not a new physics engine.
 // J1 faces away from the viewer; anatomical right is screen right. J2 faces J1.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -52,3 +53,13 @@ export function drawAvatar(ctx,{i=0,lateral=270,angle=0,hand='right',cameraArm=n
 // Visual height only (the engine has none): racket height at each baseline, arc over the net. The shadow keeps the true lateral position.
 export function ballHeight(depth){const t=clamp((depth-100)/760,0,1);return 40+62*Math.sin(Math.PI*t);}
 export function drawBall(ctx,ball){const p=courtPoint(ball.x,ball.y),z=ballHeight(ball.x)*p.scale*.85;oval(ctx,p.x,p.y+2,7*p.scale,2.7*p.scale,'#183b3888');oval(ctx,p.x,p.y-z,5.5*p.scale,5.5*p.scale,'#e1ff68');ctx.strokeStyle='#183b38';ctx.lineWidth=1;ctx.stroke();}
+
+ // Training overlay follows authoritative paddle location, not the smoothed avatar.
+ export function drawStrikeGuide(ctx,state,i){
+  const w=strikeWindow(state,i);if(!w?.active)return;
+  const b=windowBounds(i,state.paddles[i]),ready=w.status==='in_window';
+  const corners=[[b.near,b.left],[b.far,b.left],[b.far,b.right],[b.near,b.right]].map(([x,y])=>courtPoint(x,y));
+  ctx.save();poly(ctx,corners,ready?'#d9f56a55':'#5abddc28');
+  ctx.strokeStyle=ready?'#edff97':'#83d0e4';ctx.lineWidth=ready?3:2;ctx.setLineDash(ready?[]:[7,5]);
+  ctx.beginPath();corners.forEach((p,k)=>k?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.stroke();ctx.restore();
+ }
