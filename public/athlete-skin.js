@@ -9,12 +9,12 @@ const norm=a=>Math.hypot(a.x,a.y,a.z);
 const unit=a=>{const n=norm(a);return n>.001?mul(a,1/n):null;};
 const cross=(a,b)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
 export function headFrame(p){
- if(!p?.[0]||![11,12,23,24].every(j=>p[j]))return null;
+ if(![11,12,23,24].every(j=>p?.[j]))return null;
  const s=mid(p[11],p[12]),h=mid(p[23],p[24]),up=unit(sub(s,h));
  const right=unit(sub(p[12],p[11]));if(!up||!right)return null;
  const forward=unit(cross(right,up));if(!forward)return null;
  // Nose is not a skull center. Attach a neck to the torso; allow bounded head lean.
- const axis=unit(sub(p[0],s));if(!axis)return null;
+ const axis=p[0]?unit(sub(p[0],s))??up:up;
  const lean=clamp(dot(axis,right),-.38,.38);
  const headUp=unit(add(up,mul(right,lean)));if(!headUp)return null;
  const neck=add(s,mul(up,.095)),center=add(neck,mul(headUp,.235));
@@ -24,7 +24,7 @@ export function cameraView(p,view='front'){
  const a=view==='side'?Math.PI/2:view==='three-quarter'?Math.atan2(.57,.82):0;
  return {x:p.x*Math.cos(a)+p.z*Math.sin(a),y:p.y,d:p.z*Math.cos(a)-p.x*Math.sin(a)};
 }
-export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand='right',trail=[],debug=false}={}){
+export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand='right',trail=[],debug=false,opacity={},depthOrder=null,frame=0}={}){
  if(!pose)return;
  const q={};for(const [id,p] of Object.entries(pose)){if(!p)continue;const a=cameraView(p,view);q[id]={x:cx+a.x*scale,y:cy-a.y*scale,d:a.d};}
  const proj=p=>{const a=cameraView(p,view);return {x:cx+a.x*scale,y:cy-a.y*scale,d:a.d};};
@@ -40,8 +40,8 @@ export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand=
   ellipse(a,w1,w1,0,color);ellipse(b,w2,w2,0,color);
   if(highlight)stroke({x:a.x+nx*w1*.32,y:a.y+ny*w1*.32},{x:b.x+nx*w2*.32,y:b.y+ny*w2*.32},highlight,Math.max(1,w2*.4));
  };
- const r=scale/74,parts=[];
- const addPart=(ids,fn)=>{const a=ids.map(i=>q[i]);if(a.every(Boolean))parts.push({d:a.reduce((s,p)=>s+p.d,0)/a.length,fn:()=>fn(...a)});};
+ const r=scale/74,parts=[];const op=ids=>Math.min(...ids.map(i=>opacity[i]??1));
+ const addPart=(ids,fn)=>{const a=ids.map(i=>q[i]);if(a.every(Boolean))parts.push({id:ids.join('-'),alpha:op(ids),d:a.reduce((s,p)=>s+p.d,0)/a.length,fn:()=>fn(...a)});};
  for(let k=1;k<trail.length;k++)if(trail[k-1]&&trail[k])stroke(proj(trail[k-1]),proj(trail[k]),'rgba(233,194,111,'+(.06+.36*k/trail.length)+')',1.8*r);
  // Depth-sort continuous limbs and clothing panels instead of drawing disconnected sticks.
  for(const [a,b,c] of [[23,25,27],[24,26,28]]){
@@ -59,13 +59,13 @@ export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand=
   // Retain a visible body volume in profile even when the shoulders overlap.
   const ux=n<.2?1:dx/n,uy=n<.2?0:dy/n,sw=Math.max(9*r,n/2+5*r),hw=Math.max(8*r,Math.hypot(c.x-d.x,c.y-d.y)/2+4*r);
   const pts=[{x:sx-ux*sw,y:sy-uy*sw},{x:sx+ux*sw,y:sy+uy*sw},{x:hx+ux*hw,y:hy+uy*hw},{x:hx-ux*hw,y:hy-uy*hw}];
-  parts.push({d:(a.d+b.d+c.d+d.d)/4,fn:()=>{poly(pts,shirt);poly([pts[1],pts[2],{x:hx,y:hy},{x:sx,y:sy}],'#126773');stroke(pts[2],pts[3],navy,5*r);ellipse({x:sx,y:sy},6*r,3*r,Math.atan2(uy,ux),'#d0e4dc');}});
+  parts.push({id:'torso',alpha:op([11,12,23,24]),d:(a.d+b.d+c.d+d.d)/4,fn:()=>{poly(pts,shirt);poly([pts[1],pts[2],{x:hx,y:hy},{x:sx,y:sy}],'#126773');stroke(pts[2],pts[3],navy,5*r);ellipse({x:sx,y:sy},6*r,3*r,Math.atan2(uy,ux),'#d0e4dc');}});
  }
  const head=headFrame(pose);
  if(head){
   const n=proj(head.neck),s=proj(head.shoulders),c=proj(head.center),u=proj(add(head.center,mul(head.up,.25)));
   const angle=Math.atan2(u.x-c.x,-(u.y-c.y));
-  parts.push({d:c.d,fn:()=>{
+  parts.push({id:'head',alpha:op([11,12,23,24]),d:c.d,fn:()=>{
    stroke(s,n,shadow,8*r);stroke(n,c,skin,9*r);
    ellipse(c,12.3*r,15.8*r,angle,skin);
    const hair={x:c.x+Math.sin(angle)*7*r,y:c.y-Math.cos(angle)*7*r};
@@ -79,6 +79,6 @@ export function drawAthlete(ctx,pose,{view='front',cx=1000,cy=302,scale=74,hand=
    stroke({x:c.x-2*r+shift,y:c.y+7*r},{x:c.x+2*r+shift,y:c.y+7*r},'#925d49',1*r);
   }});
  }
- parts.sort((a,b)=>a.d-b.d);for(const p of parts)p.fn();
- if(debug)for(const p of Object.values(q))ellipse(p,2.8*r,2.8*r,0,'#f1cb73');
+ const ordered=depthOrder?depthOrder.sort(parts,frame):parts.sort((a,b)=>a.d-b.d);for(const p of ordered){ctx.save();ctx.globalAlpha=p.alpha;p.fn();ctx.restore();}
+ if(debug)for(const [id,p] of Object.entries(q)){ctx.save();ctx.globalAlpha=opacity[id]??1;ellipse(p,2.8*r,2.8*r,0,'#f1cb73');ctx.restore();}
 }
