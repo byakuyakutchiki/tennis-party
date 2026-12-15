@@ -8,6 +8,7 @@ export function createDisplayPose({hold=100,fadeIn=150,minCutoff=1.5,beta=.5,sta
  return {reset(){states.clear();lastFrame=null;},update(pose,t,{smooth=false,lockXY=false}={}){
   if(!finite(t)||lastFrame!==null&&t<=lastFrame)return;
   lastFrame=t;
+  for(const [id,s] of states)s.missing=!valid(pose?.[id]);
   for(const [id,p] of Object.entries(pose??{})){
    if(!valid(p))continue;
    const old=states.get(id);
@@ -25,8 +26,8 @@ export function createDisplayPose({hold=100,fadeIn=150,minCutoff=1.5,beta=.5,sta
   for(const [id,s] of states){
    const age=t-s.seen;
    // No prediction. Last observed coordinates fade only in the presentation.
-   if(age>stale+hold){states.delete(id);continue;}
-   const a=clamp((t-s.born)/fadeIn,0,1)*clamp(1-Math.max(0,age-stale)/hold,0,1);
+   if(age>(s.missing?0:stale)+hold){states.delete(id);continue;}
+   const a=clamp((t-s.born)/fadeIn,0,1)*clamp(1-Math.max(0,age-(s.missing?0:stale))/hold,0,1);
    if(a>0){pose[id]={...s.p};opacity[id]=a;}
   }
   return {pose:Object.keys(pose).length?pose:null,opacity};
