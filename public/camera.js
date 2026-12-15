@@ -6,7 +6,8 @@ let generation=0,stream=null,model=null,raf=0,host=null,current=null,points=null
 const status=s=>$('status').textContent=s;
 // S1 : enregistrement synchronisé des articulations (sans image) + trace du jeu côté serveur, sur l'horloge du serveur.
 const sync=createClockSync({fetchTime:fetchServerTime});
-const rec=createBodyRecorder({send:body=>post('/api/body-capture',body),timebase:()=>sync.get(),meta:()=>({hand:$('hand').value,calibration:refs.cal??null}),
+let guided=null,trialBusy=false,trialPollBusy=false,lastTrialCut=0,trialVersion=0,trialError='';
+const rec=createBodyRecorder({send:body=>post('/api/body-capture',body),timebase:()=>guided&&performance.now()-(sync.get()?.at??-Infinity)>20000?null:sync.get(),meta:()=>({hand:guided?.hand??$('hand').value,calibration:refs.cal??null,trialId:guided?.id}),
  render:r=>{$('recStatus').textContent=(r.on?'● REC articulations : '+r.current+' images en cours':'Enregistrement arrêté.')+' · écrits sur le PC : '+r.sent+' segments, '+r.frames+' images'+(r.queue?' · en attente '+r.queue:'')+(r.error?' · ⚠ '+r.error:'');}});
 let recBusy=false;
 // Démarrage abandonné si la caméra s'arrête pendant le recalage ou l'ouverture de la trace (génération changée).
@@ -24,7 +25,7 @@ async function recStop(){if(!rec.state().on||recBusy)return;recBusy=true;rec.sto
 setInterval(()=>{if(rec.state().on)post('/api/trace',{on:true,beat:true}).catch(()=>{});},5000);
 setInterval(()=>{if(rec.state().on)sync.sync();rec.tick();},10000);
 const post=async(path,data)=>{if(!host)throw Error('Hôte indisponible');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,...data}),signal:AbortSignal.timeout(2000)});const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;};
-function controls(){const fresh=active&&current&&performance.now()-current.at<250&&!calTimer;$('start').disabled=active||starting;$('stop').disabled=!active&&!starting;$('center').disabled=!fresh;$('left').disabled=!fresh||refs.center===undefined;$('right').disabled=!fresh||refs.left===undefined;$('enable').disabled=!fresh||!refs.cal||enabled;$('assist').disabled=!host;$('rec').disabled=!active&&!rec.state().on||recBusy;}
+function controls(){trialControls();const fresh=active&&current&&performance.now()-current.at<250&&!calTimer;$('start').disabled=active||starting;$('stop').disabled=!active&&!starting;$('center').disabled=!fresh;$('left').disabled=!fresh||refs.center===undefined;$('right').disabled=!fresh||refs.left===undefined;$('enable').disabled=!fresh||!refs.cal||enabled;$('assist').disabled=!host;$('rec').disabled=!active&&!rec.state().on||recBusy;}
 async function stop(){generation++;await recStop();clearTimeout(calTimer);calTimer=null;active=false;starting=false;const was=enabled;enabled=false;cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;model?.close();model=null;current=null;points=null;refs={};history=[];tracker.reset();if(was)try{await post('/api/placement',{mode:'assist'});}catch{}status('Caméra arrêtée.');controls();}
 $('stop').onclick=stop;
 $('rec').onclick=()=>rec.state().on?recStop():recStart();
@@ -52,4 +53,32 @@ function sample(key){const m=stableSample(history,performance.now());if(m.error)
 for(const key of ['center','left','right'])$(key).onclick=()=>{if(calTimer)return;if(enabled){enabled=false;post('/api/placement',{mode:'assist'}).catch(()=>{});}const label={center:'au centre',left:'à TA gauche',right:'à TA droite'}[key];status('Dans 3 s : reste '+label+' sans bouger.');calTimer=setTimeout(()=>{calTimer=null;if(!current||performance.now()-current.at>=250){status('Bassin non suivi : recommence cette étape.');controls();return;}if(sample(key)&&key!=='right')status('Repère '+label+' enregistré.');},3000);controls();};
 $('enable').onclick=async()=>{if(!refs.cal||!active||enabled)return;try{await post('/api/placement',{mode:'camera'});enabled=true;lost=false;status('Placement caméra actif (solo).');}catch(e){status(e.message);}controls();};
 $('assist').onclick=async()=>{enabled=false;try{await post('/api/placement',{mode:'assist'});status('Placement assisté.');}catch(e){status(e.message);}controls();};
+// M1: no auto-start of camera or REC. A distinct status area keeps cue and proof visible.
+const trialLive=t=>t&&!['complete','incomplete','cancelled','error'].includes(t.phase);
+function trialControls(){
+ $('trialPrepare').disabled=!active||!rec.state().on||recBusy||trialBusy||!!guided;
+ $('trialStart').disabled=!active||!rec.state().on||recBusy||trialBusy||!guided?.ready;
+ $('trialCancel').disabled=trialBusy||!guided;
+ $('trialLabel').disabled=!!guided;$('hand').disabled=!!guided;
+}
+function applyTrial(t){
+ const next=trialLive(t)?t:null,changed=next?.id!==guided?.id;guided=next;
+ if(rec.state().on&&(changed||guided&&performance.now()-lastTrialCut>=2000)){rec.cut();lastTrialCut=performance.now();}
+ const cues={preflight:t?.ready?'PRÊT — lance l’essai':'VÉRIFICATION DES 3 FLUX',countdown:'PRÉPARE-TOI — '+Math.ceil((t?.remainingMs??0)/1000),neutral:'AU NEUTRE',prepare:'ARME TON GESTE',hit:'FRAPPE !',recover:'TERMINE TON GESTE',settling:'VÉRIFICATION DES FICHIERS',complete:'CAPTURE COMPLÈTE',incomplete:'CAPTURE INCOMPLÈTE',cancelled:'ESSAI ANNULÉ',error:'ERREUR D’ENREGISTREMENT'};
+ if(t?.label==='rest')for(const k of ['prepare','hit','recover'])cues[k]='RESTE IMMOBILE';
+ if(t?.label==='noise')for(const k of ['prepare','hit','recover'])cues[k]='DÉPLACE-TOI SANS FRAPPER';
+ $('trialCue').textContent=t?cues[t.phase]??'En attente':'En attente';
+ $('trialEvidence').textContent=t?'Téléphone : '+t.counts.motion+' mouv. / '+t.counts.orientation+' orient. · Corps : '+t.counts.body+' images valides · Jeu : '+t.counts.game+' états confirmés':'Téléphone — · Corps — · Jeu —';
+ $('trialResult').textContent=trialError|| (t?.result?(t.result.reason??'Trois flux présents et synchronisés')+' · '+t.result.coverageMs+' ms communes · '+t.result.swings+' commande(s) de frappe.':'');
+ trialControls();
+}
+async function trialAction(action){
+ if(trialBusy)return;trialBusy=true;trialVersion++;trialError='';trialControls();
+ try{const d=await post('/api/trial',{action,trialId:guided?.id,label:$('trialLabel').value,hand:$('hand').value});applyTrial(d.trial);}
+ catch(e){trialError='⚠ '+e.message;$('trialResult').textContent=trialError;}finally{trialBusy=false;trialControls();}
+}
+$('trialPrepare').onclick=()=>trialAction('prepare');$('trialStart').onclick=()=>trialAction('start');$('trialCancel').onclick=()=>trialAction('cancel');
+setInterval(async()=>{if(!host||trialBusy||trialPollBusy)return;trialPollBusy=true;const version=trialVersion;
+ try{const d=await post('/api/trial',{action:'status'});if(version===trialVersion&&!trialBusy)applyTrial(d.trial);}catch(e){if(guided){$('trialCue').textContent='⚠ Connexion essai perdue';$('trialStart').disabled=true;}}finally{trialPollBusy=false;}
+},350);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{if(rec.state().on&&host)navigator.sendBeacon('/api/trace',new Blob([JSON.stringify({admin:host.admin,on:false})],{type:'application/json'}));generation++;active=false;stream?.getTracks().forEach(t=>t.stop());model?.close();});controls();

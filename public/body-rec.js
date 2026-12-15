@@ -16,6 +16,7 @@ export function frame(t,landmarks,world){
 export function validateBody(b){
  const n=JOINTS.length;
  if(!b||b.schema!==1||b.kind!=='body'||!['right','left'].includes(b.hand)||b.durationMs!==SEGMENT_MS||JSON.stringify(b.joints)!==JSON.stringify(JOINTS))throw Error('Capture corporelle invalide');
+ if(b.trialId!==undefined&&(typeof b.trialId!=='string'||! /^[0-9a-f]{16}$/.test(b.trialId)))throw Error('Identifiant essai invalide');
  if(!(b.clock&&['origin','offset','rtt'].every(k=>fin(b.clock[k]))&&b.clock.rtt>=0))throw Error('Horloge invalide');
  if(!(b.calibration===null||b.calibration&&['center','left','right'].every(k=>fin(b.calibration[k]))))throw Error('Calibration invalide');
  if(!Array.isArray(b.frames)||!b.frames.length||b.frames.length>MAX_FRAMES||!Array.isArray(b.markers)||b.markers.length>200)throw Error('Images invalides');
@@ -28,7 +29,7 @@ export function validateBody(b){
 export function createBodyRecorder({send,render,timebase,meta,clock=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms)}){
  const st={on:false,seg:null,t0:0,queue:[],sent:0,frames:0,error:null,last:null,busy:false,retry:false};
  const show=()=>render({on:st.on,current:st.seg?st.seg.capture.frames.length:0,queue:st.queue.length,sent:st.sent,frames:st.frames,error:st.error,last:st.last});
- const open=()=>{const tb=timebase(),m=meta();st.t0=clock();st.seg=tb?{id:newId(),capture:{schema:1,kind:'body',hand:m.hand,calibration:m.calibration??null,joints:JOINTS,durationMs:SEGMENT_MS,clock:{origin:st.t0,offset:tb.offset,rtt:tb.rtt},frames:[],markers:[]}}:null;if(!tb)st.error='Horloge du PC indisponible';};
+ const open=()=>{const tb=timebase(),m=meta();st.t0=clock();st.seg=tb?{id:newId(),capture:{schema:1,kind:'body',hand:m.hand,...(m.trialId?{trialId:m.trialId}:{}),calibration:m.calibration??null,joints:JOINTS,durationMs:SEGMENT_MS,clock:{origin:st.t0,offset:tb.offset,rtt:tb.rtt},frames:[],markers:[]}}:null;if(!tb)st.error='Horloge du PC indisponible';};
  const now=()=>clock()-st.t0;
  function rotate(){const s=st.seg;st.seg=null;if(s&&s.capture.frames.length){if(st.queue.length>=MAX_QUEUE)st.error='File pleine : le PC ne répond plus';else st.queue.push(s);}if(st.on)open();flush();}
  async function flush(){if(st.busy||!st.queue.length)return show();st.busy=true;const s=st.queue[0];
@@ -38,6 +39,7 @@ export function createBodyRecorder({send,render,timebase,meta,clock=()=>performa
  return {
   start(){if(st.on)return;st.on=true;st.error=null;open();show();},
   stop(){if(!st.on)return;st.on=false;rotate();show();},
+  cut(){if(st.on)rotate();},
   // t = heure locale de l'image (même horloge que clock()).
   add(t,landmarks,world){if(!st.on)return;if(!st.seg||now()>=SEGMENT_MS||st.seg.capture.frames.length>=MAX_FRAMES)rotate();if(!st.seg)return;const f=frame(t-st.t0,landmarks,world);if(f&&f.t>=0&&f.t>=(st.seg.capture.frames.at(-1)?.t??-1))st.seg.capture.frames.push(f);},
   mark(marker){if(st.on&&st.seg)st.seg.capture.markers.push({t:Math.round(now()*10)/10,marker:String(marker).slice(0,40)});},

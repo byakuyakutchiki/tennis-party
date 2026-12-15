@@ -8,10 +8,10 @@ export const counts=c=>({motion:c.events.filter(e=>e.kind==='motion').length,ori
 
 // send(body) → Promise<réponse JSON du serveur> ; render(state) affiche l'état. Testable sans navigateur.
 // timebase() → {offset,rtt} (S1, horloge serveur) ou null : copié dans chaque segment pour le synchroniser avec la caméra et le jeu.
-export function createRecorder({send,render,label=()=>'play',clock=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms),timebase=()=>null}){
+export function createRecorder({send,render,label=()=>'play',clock=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms),timebase=()=>null,trial=()=>null}){
   const st={on:false,seg:null,t0:0,queue:[],sent:0,complete:0,incomplete:0,error:null,last:null,busy:false};
   const show=()=>render({on:st.on,current:st.seg?counts(st.seg.capture):null,queue:st.queue.length,sent:st.sent,complete:st.complete,incomplete:st.incomplete,error:st.error,last:st.last});
-  const open=()=>{st.seg={id:newId(),capture:createCapture({label:label(),durationMs:SEGMENT_MS})};st.t0=clock();const tb=timebase();if(tb)st.seg.capture.clock={origin:st.t0,offset:tb.offset,rtt:tb.rtt};append(st.seg.capture,'marker',{marker:'start'},0);};
+  const open=()=>{const tr=trial();st.seg={id:newId(),capture:createCapture({label:tr?.label??label(),hand:tr?.hand??'right',durationMs:SEGMENT_MS})};if(tr)st.seg.capture.trialId=tr.id;st.t0=clock();const tb=timebase();if(tb)st.seg.capture.clock={origin:st.t0,offset:tb.offset,rtt:tb.rtt};append(st.seg.capture,'marker',{marker:'start'},0);};
   const now=()=>clock()-st.t0;
   function rotate(){if(!st.seg)return;append(st.seg.capture,'marker',{marker:'stop'},Math.min(now(),SEGMENT_MS));const c=counts(st.seg.capture);
     if(c.motion+c.orientation>0){if(st.queue.length>=MAX_QUEUE)st.error='File pleine : le PC ne répond plus';else st.queue.push(st.seg);}
@@ -26,7 +26,7 @@ export function createRecorder({send,render,label=()=>'play',clock=()=>performan
     stop(){if(!st.on)return;st.on=false;rotate();show();},
     cut(){if(st.on)rotate();},
     motion:e=>feed('motion',e),orientation:e=>feed('orientation',e),
-    mark(info){if(st.on&&st.seg)append(st.seg.capture,'marker',{marker:'swing',info},now());},
+    mark(info,requestId){if(st.on&&st.seg)append(st.seg.capture,'marker',{marker:'swing',info,requestId},now());},
     tick(){if(st.on&&st.seg&&now()>=SEGMENT_MS)rotate();show();},
     state:()=>st};
 }

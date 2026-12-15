@@ -46,7 +46,7 @@ export function comparer(capture,options){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const dir=process.argv[2]??fileURLToPath(new URL('../captures/',import.meta.url)),options=process.argv[3]?JSON.parse(process.argv[3]):{};
-  const files=readdirSync(dir).filter(f=>/^(forehand|backhand|serve|noise|rest|play)-.*\.json$/.test(f));
+  const files=readdirSync(dir).filter(f=>/^(forehand|backhand|serve|smash|noise|rest|play)-.*\.json$/.test(f));
   const r=files.map(f=>comparer(JSON.parse(readFileSync(join(dir,f),'utf8')),options));
   const sum=k=>r.reduce((a,x)=>a+x[k],0),d=r.flatMap(x=>x.gardes).sort((a,b)=>a-b),q=p=>d.length?Math.round(d[Math.min(d.length-1,Math.floor(p*d.length))]):null,min=sum('dur')/60;
   console.log(JSON.stringify({options,segments:r.length,minutes:Math.round(min*100)/100,envoisEnregistres:sum('envois'),envoisRetrouvesParReference:sum('envoiRetrouve'),
