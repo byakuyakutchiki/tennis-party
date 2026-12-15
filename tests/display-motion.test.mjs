@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDisplayPose,createDepthOrder,createMotionStats} from '../public/display-motion.js';
+import {alignmentReport,alignmentSegments} from '../public/rig-alignment.js';
+const p=(x,y,z=0)=>({x,y,z});
+const base={11:p(-.4,1),12:p(.4,1),23:p(-.2,0),24:p(.2,0),14:p(.7,.6),16:p(1,.4)};
+test('M0.5 shape comparison ignores uniform scale and translation',()=>{const r=Object.fromEntries(Object.entries(base).map(([id,v])=>[id,p(v.x*1.25+.2,v.y*1.25-.3,v.z)]));const d=alignmentReport(r,base);assert.ok(d.rms<1e-10);assert.ok(d.wrist<1e-10);assert.ok(Math.abs(d.imageScale-1.25)<1e-10);for(const s of alignmentSegments(r,base))assert.ok(Math.hypot(s.from.x-s.to.x,s.from.y-s.to.y)<1e-10);});
+test('M0.5 visual hold expires after loss without predicting movement; aligned x/y remain exact',()=>{const f=createDisplayPose();for(let t=0;t<=200;t+=20)f.update({16:p(t/100,.2,.3)},t,{smooth:true,lockXY:true});assert.equal(f.sample(200).pose[16].x,2);f.update({},220);const a=f.sample(250);assert.equal(a.pose[16].x,2);assert.ok(a.opacity[16]<1&&a.opacity[16]>0);assert.equal(f.sample(301).pose,null);f.reset();assert.equal(f.sample(302).pose,null);});
+test('M0.5 depth order ignores near ties and repeated paint frames',()=>{const d=createDepthOrder(),parts=(v)=>[{id:'arm',d:v},{id:'torso',d:0}];assert.equal(d.sort(parts(-.2),1)[0].id,'arm');for(let i=2;i<100;i++)d.sort(parts(i%2?.04:-.04),i);assert.equal(d.count(),0);d.sort(parts(.2),100);for(let i=0;i<5;i++)d.sort(parts(.2),100);assert.equal(d.count(),0);assert.equal(d.sort(parts(.2),101)[0].id,'torso');assert.equal(d.count(),1);});
+test('M0.5 smoothing is opt-in and does not mutate observed coordinates',()=>{const f=createDisplayPose();const a={16:p(0,0)},b={16:p(1,0)};f.update(a,0);f.update(a,160);f.update(b,193,{smooth:true});assert.ok(f.sample(193).pose[16].x<1);assert.equal(b[16].x,1);f.update(b,226,{smooth:false});assert.equal(f.sample(226).pose[16].x,1);});
+test('M0.5 motion stats distinguish missing samples from zero movement',()=>{const s=createMotionStats();s.update(0,p(0,0),p(0,0),null);s.update(33,p(.1,0),p(.2,0),null);assert.equal(s.read()[0].p95,.1);assert.equal(s.read()[1].p95,.2);assert.equal(s.read()[2].p95,null);});
