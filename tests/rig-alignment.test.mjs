@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {alignedPose,alignmentReport,alignmentSegments} from '../public/rig-alignment.js';
+import {cameraView} from '../public/athlete-skin.js';
+const ref={0:{x:0,y:1.4},11:{x:-.4,y:1},12:{x:.4,y:1},23:{x:-.2,y:0},24:{x:.2,y:0},14:{x:.8,y:.7},16:{x:1.1,y:.3}};
+const rig=Object.fromEntries(Object.entries(ref).map(([id,p])=>[id,{x:p.x,y:p.y,z:.4}]));
+rig[16]={x:.8,y:.7,z:.9};
+test('alignment preserves same-frame observed x/y exactly without modifying either input',()=>{const before=JSON.stringify([ref,rig]),a=alignedPose(ref,rig);for(const [id,p] of Object.entries(ref)){const q=cameraView(a[id],'front');assert.equal(q.x,p.x);assert.equal(q.y,p.y);}assert.equal(a[16].z,.9);assert.equal(JSON.stringify([ref,rig]),before);});
+test('alignment reports actual projected difference with correct hand and coverage',()=>{const a=alignmentReport(ref,rig);assert.ok(Math.abs(a.wrist-.5)<1e-10);assert.ok(Math.abs(a.rms-.5/Math.sqrt(7))<1e-10);assert.equal(a.matched,7);assert.equal(alignmentReport(ref,rig,'left').wrist,null);assert.equal(alignmentReport(ref,null).rms,null);assert.equal(alignmentSegments(ref,rig).length,7);});
+test('alignment removes missing chains and never reuses stale pose; neutral depth when unknown',()=>{assert.equal(alignedPose({...ref,23:null},rig),null);const a=alignedPose({...ref,14:null},rig);assert.equal(a[16],undefined);assert.equal(alignedPose(ref,null)[16].z,0);assert.equal(alignedPose(null,rig),null);});
