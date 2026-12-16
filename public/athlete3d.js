@@ -42,13 +42,12 @@ export function idlePose(age=Infinity,walk=0,hand='right'){
  return p;
 }
 const DARK='#202a36',WHITE='#eaf2f4',SHOE='#d7e3e5';
-function drawRacket(r,wrist,elbow,side,angle,skin){
+export function drawRacket(r,wrist,elbow,side,angle,skin,drawHand=true){
  const direction=unit(sub(wrist,elbow),[.3,.7,-side*.4]),forward=[0,0,-side],hand=add(wrist,mul(direction,.052));
  // The phone's existing G1 angle is one rotation cue; full hand twist is not inferred.
  const a=(Number.isFinite(angle)?angle:0)*Math.PI/180,axis=unit(add(mul(direction,.8),[Math.sin(a)*.5*side,.36*Math.cos(a),-.25*side]),[.3,.8,-side*.3]);
  const u=unit(cross(axis,forward),[side,0,0]),v=unit(cross(axis,u));
- r.ellipsoid(hand,[.043,.074,.036],skin,[u,axis,v]);
- r.ellipsoid(add(hand,mul(u,.033)),[.022,.035,.023],skin,[u,axis,v]);
+ if(drawHand){r.ellipsoid(hand,[.043,.074,.036],skin,[u,axis,v]);r.ellipsoid(add(hand,mul(u,.033)),[.022,.035,.023],skin,[u,axis,v]);}
  const grip=add(hand,mul(axis,.08)),throat=add(hand,mul(axis,.28)),head=add(hand,mul(axis,.43));
  r.segment(grip,throat,.022,.018,'#d7e4ea');r.segment(grip,add(hand,mul(axis,-.04)),.023,.024,'#283039');
  for(const s of [-1,1])r.segment(throat,add(head,mul(u,s*.101)),.014,.014,'#b3e355');

@@ -4,13 +4,15 @@ import {observedWorld,rigCalibration,rigPose} from './human-rig.js';
 import {alignedPose} from './rig-alignment.js';
 import {createDisplayPose} from './display-motion.js';
 import {floorPoint,stableFloor,calibrateFloor,createRoomTracker} from './room-tracking.js';
+import {createPosePipeline} from './pose-pipeline.js';
 import {createCourtRenderer} from './court3d.js';
 import {strikeWindow} from './strike-window.js';
 import {placeRoom} from './room-rules.js';
 import {createBodyRecorder} from './body-rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
-const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),tracker=createRoomTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
-let host=null,state=null,connected=false,gen=0,stream=null,model=null,active=false,starting=false,cal=null,rigCal=null,neutral=null,calibration=null,points=null,rawWorld=null,tracked=null,pose=null,lastFrame=-1,lastSeen=-Infinity,lastSent=-Infinity,sending=false,serverLost=true,recording=false,recordBusy=false,beat=0,renderer=null,previousInference=0,fps=0,lastSync=0;
+const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),overlay=$('joints'),overlayCtx=overlay.getContext('2d'),captureCanvas=document.createElement('canvas'),tracker=createRoomTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
+let host=null,state=null,connected=false,gen=0,stream=null,pipeline=null,active=false,starting=false,cal=null,rigCal=null,neutral=null,calibration=null,points=null,rawWorld=null,tracked=null,pose=null,lastSeen=-Infinity,lastSent=-Infinity,sending=false,serverLost=true,recording=false,recordBusy=false,beat=0,renderer=null,previousInference=0,fps=0,lastSync=0;
+captureCanvas.width=320;captureCanvas.height=180;const captureCtx=captureCanvas.getContext('2d');
 const text=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t;},notice=t=>text('notice',t),camera=t=>text('cameraStatus',t);
 const post=async(path,data={})=>{if(!host)throw Error('Serveur hôte indisponible');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,...data})});const d=await r.json();if(!r.ok)throw Error(d.error??'Erreur HTTP '+r.status);return d;};
 try{renderer=createCourtRenderer($('court'));}catch(e){notice(e.message+' — utilise la version classique.');}
@@ -25,14 +27,17 @@ $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():docum
 $('feed').onclick=()=>post('/api/room-feed').catch(e=>notice(e.message));
 function lose(){if(!serverLost&&host){serverLost=true;post('/api/body',{lost:true}).catch(()=>{});}}
 function clearTrack(){cal=null;rigCal=null;neutral=null;tracked=null;pose=null;tracker.clear();display.reset();lastSeen=-Infinity;lose();}
-async function stop(){gen++;active=false;starting=false;calibration=null;clearTrack();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;model?.close();model=null;points=null;rawWorld=null;ctx.clearRect(0,0,320,180);camera('Caméra arrêtée.');if(recording)await stopRecording();controls();}
+async function stop(){gen++;active=false;starting=false;calibration=null;clearTrack();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;pipeline?.stop();pipeline=null;points=null;rawWorld=null;ctx.clearRect(0,0,320,180);text('inferenceStatus','Suivi arrêté');camera('Caméra arrêtée.');if(recording)await stopRecording();controls();}
 $('stop').onclick=stop;
 $('start').onclick=async()=>{if(active||starting)return;starting=true;controls();const id=++gen;camera('Chargement du suivi local…');try{
- const vision=await import('/vision/vision_bundle.mjs'),wasm=await vision.FilesetResolver.forVisionTasks('/vision/wasm');
- const m=await vision.PoseLandmarker.createFromOptions(wasm,{baseOptions:{modelAssetPath:'/vision/pose_landmarker_lite.task',delegate:'CPU'},runningMode:'VIDEO',numPoses:1});
- if(id!==gen){m.close();return;}model=m;const s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:360},frameRate:{ideal:30}},audio:false});
+ const s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:360},frameRate:{ideal:30}},audio:false});
  if(id!==gen){s.getTracks().forEach(t=>t.stop());return;}stream=s;video.srcObject=s;await video.play();if(id!==gen)return;
- active=true;starting=false;lastFrame=-1;previousInference=0;camera('Caméra active. Cadre ton corps entier, puis calibre la pièce.');controls();for(const t of stream.getVideoTracks())t.addEventListener('ended',()=>{if(id===gen)stop();});
+ const p=createPosePipeline({onFrame:frame=>{captureCtx.save();captureCtx.translate(320,0);captureCtx.scale(-1,1);captureCtx.drawImage(frame,0,0,320,180);captureCtx.restore();},onResult:r=>{if(id===gen&&active){try{acceptPose(r);}catch(e){notice('Suivi interrompu : '+e.message);stop();}}},onStatus:message=>{if(id===gen)text('inferenceStatus',message);},fallbackFactory:async()=>{
+  const vision=await import('/vision/vision_bundle.mjs'),wasm=await vision.FilesetResolver.forVisionTasks('/vision/wasm');
+  return vision.PoseLandmarker.createFromOptions(wasm,{baseOptions:{modelAssetPath:'/vision/pose_landmarker_lite.task',delegate:'CPU'},runningMode:'VIDEO',numPoses:1});
+ }});
+ pipeline=p;await p.start();if(id!==gen){p.stop();return;}
+ active=true;starting=false;previousInference=0;camera('Caméra active. Cadre ton corps entier, puis calibre la pièce.');controls();for(const t of stream.getVideoTracks())t.addEventListener('ended',()=>{if(id===gen)stop();});
  }catch(e){if(id===gen){await stop();camera('Caméra indisponible : '+e.message);}}};
 const steps=['RECULE À GAUCHE','RECULE À DROITE','AVANCE À DROITE','AVANCE À GAUCHE','REVIENS AU CENTRE'];
 $('calibrate').onclick=()=>{if(!active)return;clearTrack();calibration={step:0,start:performance.now(),samples:[],corners:[],rig:[],neutral:[]};notice('Reste face à la TV. Choisis quatre coins d’une petite zone dégagée où tes pieds restent visibles. Marche seulement, sans te précipiter.');controls();};
@@ -48,24 +53,32 @@ function updateCalibration(t,image,world){
  }
 }
 function imageCalibration(p){if(!neutral||![11,12,23,24].every(i=>p?.[i]&&p[i].visibility>=.65))return null;const sx=(p[11].x+p[12].x-p[23].x-p[24].x)/2,sy=(p[11].y+p[12].y-p[23].y-p[24].y)/2,scale=Math.hypot(sx*neutral.aspect,sy);return scale>.06?{...neutral,scale}:null;}
-function infer(t){if(!active||video.readyState<2||video.currentTime===lastFrame)return;lastFrame=video.currentTime;
- const r=model.detectForVideo(video,t);points=r.landmarks[0]??null;rawWorld=r.worldLandmarks?.[0]??null;const world=observedWorld(points,rawWorld);if(calibration)updateCalibration(t,points,world);
+function acceptPose(r){
+ const t=r.t;if(!active||!Number.isFinite(t)||performance.now()-t>250)return;
+ points=r.landmarks?.[0]??null;rawWorld=r.worldLandmarks?.[0]??null;const world=observedWorld(points,rawWorld);if(calibration)updateCalibration(t,points,world);
  if(previousInference)fps=fps*.85+.15*1000/Math.max(1,t-previousInference);else fps=30;previousInference=t;
  if(recording)rec.add(t,points,rawWorld);
  if(cal){const rig=rigPose(world,rigCal),ref=normalize(points,imageCalibration(points)),aligned=alignedPose(ref,rig),feet=tracker.update(points,t);
   // Preserve 2D alignment, but accept live body state only when the calibrated 3D rig is usable.
   const key=$('hand').value==='left'?[11,13,15]:[12,14,16];
-  if(feet&&aligned&&rig&&key.every(i=>aligned[i]&&rig[i])&&[25,26,27,28].every(i=>aligned[i]&&rig[i])){tracked=feet;lastSeen=t;display.update(aligned,t,{smooth:true});}
+  if(feet&&aligned&&rig&&key.every(i=>aligned[i]&&rig[i])&&[25,26,27,28].every(i=>aligned[i]&&rig[i])){tracked=feet;lastSeen=t;display.update(aligned,t,{smooth:true,lockXY:true});}
   else if(t-lastSeen>=200){tracked=null;display.update(null,t);} // Short occlusions retain last measured pose, never extrapolate it.
  }
  preview();
 }
-function preview(){const w=320,h=180;ctx.clearRect(0,0,w,h);ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(video,0,0,w,h);ctx.restore();for(const [a,b] of BONES){const p=points?.[a],q=points?.[b];if(p?.visibility>=.65&&q?.visibility>=.65){ctx.strokeStyle='#d5f780';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo((1-p.x)*w,p.y*h);ctx.lineTo((1-q.x)*w,q.y*h);ctx.stroke();}}for(const i of [11,12,13,14,15,16,23,24,25,26,27,28,29,30,31,32]){const p=points?.[i];if(p?.visibility>=.65){ctx.beginPath();ctx.fillStyle='#fbdb7a';ctx.arc((1-p.x)*w,p.y*h,2.4,0,2*Math.PI);ctx.fill();}}}
+function preview(){const w=320,h=180;ctx.clearRect(0,0,w,h);ctx.drawImage(captureCanvas,0,0,w,h);for(const [a,b] of BONES){const p=points?.[a],q=points?.[b];if(p?.visibility>=.65&&q?.visibility>=.65){ctx.strokeStyle='#d5f780';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo((1-p.x)*w,p.y*h);ctx.lineTo((1-q.x)*w,q.y*h);ctx.stroke();}}for(const i of [11,12,13,14,15,16,23,24,25,26,27,28,29,30,31,32]){const p=points?.[i];if(p?.visibility>=.65){ctx.beginPath();ctx.fillStyle='#fbdb7a';ctx.arc((1-p.x)*w,p.y*h,2.4,0,2*Math.PI);ctx.fill();}}}
+function drawOverlay(joints){
+ const w=$('court').width,h=$('court').height;if(overlay.width!==w||overlay.height!==h){overlay.width=w;overlay.height=h;}
+ overlayCtx.clearRect(0,0,w,h);if(!joints)return;
+ overlayCtx.lineCap='round';overlayCtx.lineWidth=Math.max(2,h/420);overlayCtx.strokeStyle='#e7fa83';
+ for(const [a,b] of BONES){const p=joints[a],q=joints[b];if(!p||!q)continue;overlayCtx.beginPath();overlayCtx.moveTo(p.x*w,p.y*h);overlayCtx.lineTo(q.x*w,q.y*h);overlayCtx.stroke();}
+ overlayCtx.fillStyle='#ffcb66';for(const p of Object.values(joints)){if(!p)continue;overlayCtx.beginPath();overlayCtx.arc(p.x*w,p.y*h,Math.max(3,h/240),0,2*Math.PI);overlayCtx.fill();}
+}
 async function sendBody(t){if(!host||sending||!room()||!connected||t-lastSent<50)return;if(!localLive(t)){lose();return;}lastSent=t;sending=true;serverLost=false;try{await post('/api/body',{position:tracked.x,depth:tracked.z,hand:$('hand').value,at:t});}catch(e){serverLost=true;text('status',e.message);}finally{sending=false;if(!localLive(performance.now()))lose();}}
 const rec=createBodyRecorder({send:d=>post('/api/body-capture',d),render:s=>{text('recStatus',(s.on?'● Capture active':'Capture arrêtée')+' · '+s.sent+' segments · '+s.queue+' en attente'+(s.error?' · '+s.error:''));},timebase:()=>clock.get(),meta:()=>({hand:$('hand').value,calibration:null})});
 async function stopRecording(){if(!recording)return;recording=false;rec.stop();recordBusy=true;controls();try{await post('/api/trace',{on:false});}catch(e){notice(e.message);}finally{recordBusy=false;$('record').textContent='Enregistrer articulations + jeu';controls();}}
 $('record').onclick=async()=>{if(recording){await stopRecording();return;}recordBusy=true;controls();try{const sync=await clock.sync();if(!sync||sync.rtt>150||!active||!room())throw Error('Synchronisation ou suivi indisponible');await post('/api/trace',{on:true});if(!active){await post('/api/trace',{on:false});return;}recording=true;rec.start();beat=performance.now();lastSync=beat;$('record').textContent='Arrêter l’enregistrement';notice('Articulations et jeu enregistrés sur le PC. Active aussi l’enregistrement du téléphone pour les trois sources.');}catch(e){notice(e.message);}finally{recordBusy=false;controls();}};
-let lastUi=0;
+let lastUi=0,lastVisual=0,visualFps=0;
 function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  if(c){const n=Math.ceil(Math.max(0,5000-(t-c.start))/1000);cue=steps[c.step]+(n?' · '+n:' · IMMOBILE');camera('Repère '+(c.step+1)+'/5 — '+steps[c.step].toLowerCase());}
  else if(state?.placement==='room'&&state.aiSlot===null&&localLive(t))cue='APERÇU DU JOUEUR · connecte le téléphone';
@@ -79,12 +92,12 @@ function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  else if($('guide').checked){const w=strikeWindow(state,human());if(w?.active){cue={early:'PRÉPARE TON GESTE',late:'BALLE DÉPASSÉE',lateral:'AJUSTE TON PLACEMENT',height:'ATTENDS LA BONNE HAUTEUR',in_window:'FRAPPE !'}[w.status]??'';hit=w.status==='in_window';}}
  text('instruction',cue);$('instruction').classList.toggle('hit',hit);text('tracking',actual?'CORPS SUIVI · placement réel':state?.placement==='room'&&state.aiSlot===null&&localLive(t)?'CORPS SUIVI · aperçu local':active?(cal?'Suivi en attente / perdu':'Caméra active · zone non calibrée'):'Caméra éteinte');
  const i=$('hand').value==='left'?13:14,angle=jointAngle(pose?.[i-2],pose?.[i],pose?.[i+2]);
- text('metrics',active?Math.round(fps)+' analyses/s · coude '+(angle===null?'—':Math.round(angle)+'°')+(tracked?' · X '+tracked.x.toFixed(2)+' / profondeur '+tracked.z.toFixed(2):''):'En attente du corps');controls();
+ text('metrics',active?Math.round(fps)+' analyses/s · '+Math.round(visualFps)+' images/s · coude '+(angle===null?'—':Math.round(angle)+'°')+(tracked?' · X '+tracked.x.toFixed(2)+' / profondeur '+tracked.z.toFixed(2):''):'En attente du corps');controls();
 }
-function loop(t){try{if(active)infer(t);pose=display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
+function loop(t){try{if(lastVisual)visualFps=visualFps*.92+.08*1000/Math.max(1,t-lastVisual);else visualFps=60;lastVisual=t;if(active)pipeline?.request(video,t);pose=display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
  if(recording){rec.tick();if(t-beat>5000){beat=t;post('/api/trace',{on:true,beat:true}).catch(e=>{notice('Trace interrompue : '+e.message);stopRecording();});}if(t-lastSync>10000){lastSync=t;clock.sync();}}
  let renderState=state,renderTracking=live(t);
  if(state?.placement==='room'&&state.aiSlot===null&&localLive(t)){renderState={...state,aiSlot:1,players:['Aperçu de ton corps',null],paddles:[270,270],depths:[100,860]};placeRoom(renderState,0,tracked.x,tracked.z);renderTracking=true;}
- renderer?.render(renderState,{pose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked,now:t});if(t-lastUi>80){lastUi=t;updateUi(t);}
+ const mode=$('poseMode').value,joints=renderer?.render(renderState,{pose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked,poseMode:mode,now:t});drawOverlay(mode==='athlete'?null:joints);if(t-lastUi>80){lastUi=t;updateUi(t);}
  }catch(e){camera('Erreur de suivi : '+e.message);stop();notice('Suivi interrompu : '+e.message);}requestAnimationFrame(loop);}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{if(host){navigator.sendBeacon('/api/body',new Blob([JSON.stringify({admin:host.admin,lost:true})],{type:'application/json'}));if(recording)navigator.sendBeacon('/api/trace',new Blob([JSON.stringify({admin:host.admin,on:false})],{type:'application/json'}));}stop();});controls();requestAnimationFrame(loop);
