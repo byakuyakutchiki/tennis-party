@@ -22,6 +22,15 @@ export function projectPoint(p,vp){
 function sphere(){const positions=[],normals=[],indices=[];const rows=12,cols=20;for(let i=0;i<=rows;i++)for(let j=0;j<=cols;j++){const a=i/rows*Math.PI,b=j/cols*2*Math.PI,p=[Math.sin(a)*Math.cos(b),Math.cos(a),Math.sin(a)*Math.sin(b)];positions.push(...p);normals.push(...p);if(i&&j){const k=i*(cols+1)+j;indices.push(k,k-1,k-cols-1,k-1,k-cols-2,k-cols-1);}}return {positions,normals,indices};}
 function cube(){const positions=[],normals=[],indices=[];for(const [n,u,v] of [[X,Y,Z],[mul(X,-1),Y,Z],[Y,X,Z],[mul(Y,-1),X,Z],[Z,X,Y],[mul(Z,-1),X,Y]]){const k=positions.length/3;for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]){positions.push(...add(n,add(mul(u,a),mul(v,b))));normals.push(...n);}indices.push(k,k+1,k+2,k,k+2,k+3);}return {positions,normals,indices};}
 const colors=new Map();function rgb(s){if(!colors.has(s))colors.set(s,[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)/255));return colors.get(s);}
+// Only the opponent AI may use a prepared pose. The player on the 3D court
+// never stands in for missing webcam data, including before room mode starts.
+export function courtPlayerDisplay(state,i,{pose=null,tracking=false,hand='right',poseMode='skeleton',strokeAge=Infinity}={}){
+ const human=state?.aiSlot===0?1:0,isHuman=i===human;
+ if(state?.placement!=='room'||!state.players?.[i])return null;
+ const source=isHuman?(tracking?pose:null):i===state.aiSlot?idlePose(strokeAge,0,'right'):null;
+ if(!source)return null;
+ return {source,hand:isHuman?hand:'right',skin:!isHuman||poseMode!=='skeleton',racket:true,diagnostic:isHuman&&tracking};
+}
 export function createCourtRenderer(canvas){
  const gl=canvas.getContext('webgl',{antialias:true,alpha:false});if(!gl)throw Error('WebGL indisponible sur ce navigateur');
  const shader=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
@@ -73,7 +82,7 @@ export function createCourtRenderer(canvas){
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
  const strokes=[null,null];let lastState=null,receivedAt=0;
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='athlete',now=performance.now()}={}){
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',now=performance.now()}={}){
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
@@ -81,14 +90,14 @@ export function createCourtRenderer(canvas){
   if(guide&&state.placement==='room'&&tracking){const a=windowBounds(human,state.paddles[human],state),cue=strikeWindow(state,human),c=cue?.status==='in_window'?'#d7f65d':'#62a6a4';line(a.near,a.left,a.near,a.right,c);line(a.far,a.left,a.far,a.right,c);line(a.near,a.left,a.far,a.left,c);line(a.near,a.right,a.far,a.right,c);}
   for(const i of [0,1]){
    if(!state.players[i])continue;const isHuman=i===human,s=i===0?1:-1,anchor=courtPoint(roomLine(state,i),state.paddles[i]);const e=state.strokes?.[i];if(e&&strokes[i]?.at!==e.at)strokes[i]={at:e.at,now};if(!e)strokes[i]=null;
-   const source=isHuman&&state.placement==='room'?tracking?pose:null:idlePose(strokes[i]?now-strokes[i].now:Infinity,0,hand);
-   if(!source)continue;const world=athleteWorld(source,anchor,s);if(world){
+   const player=courtPlayerDisplay(state,i,{pose,tracking,hand,poseMode,strokeAge:strokes[i]?now-strokes[i].now:Infinity});
+   if(!player)continue;const world=athleteWorld(player.source,anchor,s);if(world){
     r.ellipsoid([anchor[0],.022,anchor[2]],[.44,.009,.27],'#20535b');
     const style={shirt:isHuman?'#17647b':'#b75d3e',skin:isHuman?'#a77555':'#d9ad88'};
-    if(!isHuman||poseMode!=='skeleton')renderSkin(world,style,vp,eye);
-    const h=isHuman?hand:'right',j=h==='left'?15:16;
-    if(world[j]&&world[j-2]&&(!isHuman||poseMode!=='skeleton'))drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false);
-    if(isHuman&&tracking)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
+    if(player.skin)renderSkin(world,style,vp,eye);
+    const j=player.hand==='left'?15:16;
+    if(player.racket&&world[j]&&world[j-2])drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false);
+    if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
   if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const p=courtPoint(b.x,b.y,Math.max(4,b.z??8));r.ellipsoid([p[0],.027,p[2]],[.12,.01,.12],'#294e49');r.ellipsoid(p,[.10,.10,.10],'#d2f53d');}
