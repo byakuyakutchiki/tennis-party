@@ -1,4 +1,4 @@
-import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,idlePose,drawRacket} from './athlete3d.js';
+import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,compactAthleteWorld,idlePose,drawRacket} from './athlete3d.js';
 import {skinBuffers,skinMatrices,athletePalette,SKIN_BONES} from './athlete-model.js';
 import {roomLine,heldBall} from './room-rules.js';
 import {windowBounds,strikeWindow} from './strike-window.js';
@@ -82,7 +82,7 @@ export function createCourtRenderer(canvas){
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
  const strokes=[null,null];let lastState=null,receivedAt=0;
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',now=performance.now()}={}){
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,now=performance.now()}={}){
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
@@ -91,10 +91,10 @@ export function createCourtRenderer(canvas){
   for(const i of [0,1]){
    if(!state.players[i])continue;const isHuman=i===human,s=i===0?1:-1,anchor=courtPoint(roomLine(state,i),state.paddles[i]);const e=state.strokes?.[i];if(e&&strokes[i]?.at!==e.at)strokes[i]={at:e.at,now};if(!e)strokes[i]=null;
    const player=courtPlayerDisplay(state,i,{pose,tracking,hand,poseMode,strokeAge:strokes[i]?now-strokes[i].now:Infinity});
-   if(!player)continue;const world=athleteWorld(player.source,anchor,s);if(world){
+   if(!player)continue;const world=(isHuman&&compact?compactAthleteWorld:athleteWorld)(player.source,anchor,s);if(world){
     r.ellipsoid([anchor[0],.022,anchor[2]],[.44,.009,.27],'#20535b');
     const style={shirt:isHuman?'#17647b':'#b75d3e',skin:isHuman?'#a77555':'#d9ad88'};
-    if(player.skin)renderSkin(world,style,vp,eye);
+    if(player.skin&&!(isHuman&&compact))renderSkin(world,style,vp,eye);
     const j=player.hand==='left'?15:16;
     if(player.racket&&world[j]&&world[j-2])drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false);
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
