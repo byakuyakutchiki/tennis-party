@@ -14,7 +14,7 @@ self.onmessage=async({data:d})=>{
   try{
    if(!model)throw Error('Modèle non chargé');
    const r=model.detectForVideo(d.bitmap,d.t);
-   self.postMessage({type:'pose',job:d.job,t:d.t,landmarks:r.landmarks,worldLandmarks:r.worldLandmarks});
+   self.postMessage({type:'pose',job:d.job,t:d.t,extra:d.extra??null,landmarks:r.landmarks,worldLandmarks:r.worldLandmarks});
   }catch(e){self.postMessage({type:'error',error:e.message});}
   finally{d.bitmap.close();}
  }

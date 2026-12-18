@@ -26,18 +26,18 @@ export function createPosePipeline({onResult,onFrame=()=>{},onStatus=()=>{},work
     });
    }catch(e){if(!closed)await fallback(e.message);}
   },
-  request(video,t=clock()){
+  request(video,t=clock(),extra=null){
    if(closed||busy||!['worker','secours'].includes(mode)||video.readyState<2||video.currentTime===lastVideo||t-lastCapture<30)return false;
    lastVideo=video.currentTime;lastCapture=t;busy=true;const id=++job;
    if(mode==='worker'){
     bitmapFactory(video).then(bitmap=>{
      if(closed||id!==job||!worker){bitmap.close?.();return;}
-     try{onFrame(bitmap,t);worker.postMessage({type:'frame',job:id,t,bitmap},[bitmap]);timer=setTimeout(()=>fallback('Inférence Worker sans réponse').catch(err=>onStatus('Suivi indisponible : '+err.message)),2000);}
+     try{onFrame(bitmap,t);worker.postMessage({type:'frame',job:id,t,extra,bitmap},[bitmap]);timer=setTimeout(()=>fallback('Inférence Worker sans réponse').catch(err=>onStatus('Suivi indisponible : '+err.message)),2000);}
      catch(e){bitmap.close?.();fallback(e.message).catch(err=>onStatus('Suivi indisponible : '+err.message));}
     }).catch(e=>{if(id===job){busy=false;onStatus('Image vidéo indisponible : '+e.message);}});
    }else{
     // Bounded fallback. It is not claimed to be independent of rendering.
-    try{onFrame(video,t);const r=model.detectForVideo(video,t);busy=false;onResult({type:'pose',job:id,t,landmarks:r.landmarks,worldLandmarks:r.worldLandmarks});}
+    try{onFrame(video,t);const r=model.detectForVideo(video,t);busy=false;onResult({type:'pose',job:id,t,extra,landmarks:r.landmarks,worldLandmarks:r.worldLandmarks});}
     catch(e){busy=false;onStatus('Inférence interrompue : '+e.message);}
    }
    return true;
