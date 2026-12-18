@@ -34,6 +34,12 @@ export function athleteWorld(pose,anchor,side=1,scale=.48){
  const out={};for(const [i,p] of Object.entries(pose))if(valid(p))out[i]=[anchor[0]+(p.x-footX)*scale*side,hipHeight+p.y*scale,anchor[2]-(p.z-footZ)*scale*side];
  return out;
 }
+// Shoulder-relative compact pose: virtual shoulder height is fixed, not measured.
+export function compactAthleteWorld(pose,anchor,side=1,scale=.48){
+ if(!pose||![11,12].every(i=>valid(pose[i])))return null;
+ const out={};for(const [i,p] of Object.entries(pose))if(valid(p))out[i]=[anchor[0]+p.x*scale*side,1.35+p.y*scale,anchor[2]-p.z*scale*side];
+ return out;
+}
 export function idlePose(age=Infinity,walk=0,hand='right'){
  const p={0:{x:0,y:1.55,z:.12},11:{x:-.43,y:1,z:0},12:{x:.43,y:1,z:0},23:{x:-.29,y:0,z:0},24:{x:.29,y:0,z:0},
  13:{x:-.61,y:.43,z:.14},14:{x:.64,y:.43,z:.14},15:{x:-.51,y:.03,z:.38},16:{x:.52,y:.55,z:.48},
