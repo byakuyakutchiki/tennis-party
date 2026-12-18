@@ -11,7 +11,10 @@ export const counts=c=>({motion:c.events.filter(e=>e.kind==='motion').length,ori
 export function createRecorder({send,render,label=()=>'play',clock=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms),timebase=()=>null,trial=()=>null}){
   const st={on:false,seg:null,t0:0,queue:[],sent:0,complete:0,incomplete:0,error:null,last:null,busy:false};
   const show=()=>render({on:st.on,current:st.seg?counts(st.seg.capture):null,queue:st.queue.length,sent:st.sent,complete:st.complete,incomplete:st.incomplete,error:st.error,last:st.last});
-  const open=()=>{const tr=trial();st.seg={id:newId(),capture:createCapture({label:tr?.label??label(),hand:tr?.hand??'right',durationMs:SEGMENT_MS})};if(tr)st.seg.capture.trialId=tr.id;st.t0=clock();const tb=timebase();if(tb)st.seg.capture.clock={origin:st.t0,offset:tb.offset,rtt:tb.rtt};append(st.seg.capture,'marker',{marker:'start'},0);};
+  const open=()=>{const tr=trial();st.seg={id:newId(),capture:createCapture({label:tr?.label??label(),hand:tr?.hand??'right',durationMs:SEGMENT_MS})};if(tr)st.seg.capture.trialId=tr.id;st.t0=clock();const tb=timebase();if(tb)st.seg.capture.clock={origin:st.t0,offset:tb.offset,rtt:tb.rtt};st.tb=tb?{offset:tb.offset,rtt:tb.rtt}:null;append(st.seg.capture,'marker',{marker:'start'},0);};
+  // P1.4.2: the segment header keeps the offset of its opening; each later re-synchronisation is written
+  // as a 'clock' marker (offset;rtt) at its own time, so a file sample is dated with the offset valid then.
+  const clockMark=()=>{const tb=timebase();if(!st.seg||!tb||!Number.isFinite(tb.offset)||!Number.isFinite(tb.rtt)||st.tb&&st.tb.offset===tb.offset&&st.tb.rtt===tb.rtt)return;st.tb={offset:tb.offset,rtt:tb.rtt};append(st.seg.capture,'marker',{marker:'clock',info:tb.offset.toFixed(1)+';'+tb.rtt.toFixed(1)},now());};
   const now=()=>clock()-st.t0;
   function rotate(){if(!st.seg)return;append(st.seg.capture,'marker',{marker:'stop'},Math.min(now(),SEGMENT_MS));const c=counts(st.seg.capture);
     if(c.motion+c.orientation>0){if(st.queue.length>=MAX_QUEUE)st.error='File pleine : le PC ne répond plus';else st.queue.push(st.seg);}
@@ -27,6 +30,6 @@ export function createRecorder({send,render,label=()=>'play',clock=()=>performan
     cut(){if(st.on)rotate();},
     motion:e=>feed('motion',e),orientation:e=>feed('orientation',e),
     mark(info,requestId){if(st.on&&st.seg)append(st.seg.capture,'marker',{marker:'swing',info,requestId},now());},
-    tick(){if(st.on&&st.seg&&now()>=SEGMENT_MS)rotate();show();},
+    tick(){if(st.on&&st.seg&&now()>=SEGMENT_MS)rotate();if(st.on)clockMark();show();},
     state:()=>st};
 }

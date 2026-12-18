@@ -83,7 +83,7 @@ test('pilot report from files only: matrix, phantom hits, missed serve, unclassi
  ];
  const r=pilotReport({manifests,events});
  assert.equal(r.trials.length,5);assert.equal(r.summary.per.forehand.correct,1);assert.equal(r.summary.per.forehand.notComplete,1);
- assert.equal(r.trials[1].predicted,'unknown');assert.equal(r.trials[1].unclassified,1,'gesture without classification is shown, not guessed');
+ assert.equal(r.trials[1].predicted,'none','as on the TV, an unclassified gesture is not scored');assert.equal(r.trials[1].unclassified,1,'gesture without classification is shown, not guessed');assert.equal(r.trials[3].validable,false,'undated gesture only: not scored');
  assert.equal(r.summary.falseTriggers,1);assert.equal(r.summary.missedServes,1);assert.equal(r.trials[3].clockMissing,true);
  assert.equal(r.shadow.strokeTrials,3);assert.equal(r.shadow.strokeFired,1);assert.equal(r.shadow.leadToPeakMs.p50,40);assert.equal(r.timing.undatedGestures,1);assert.equal(r.sources.fusion,1);
 });

@@ -27,7 +27,7 @@ export function validate(c){
   if(!e||!Number.isFinite(e.t)||e.t<0||e.t<last||e.t>c.durationMs+500)throw Error('Horodatage invalide');last=e.t;
   if(e.kind==='orientation'){if(!vec(e,['alpha','beta','gamma'])||!(e.absolute===null||typeof e.absolute==='boolean'))throw Error('Orientation invalide');}
   else if(e.kind==='motion'){if(!vec(e.acceleration,['x','y','z'])||!vec(e.gravity,['x','y','z'])||!vec(e.rotation,['alpha','beta','gamma'])||!num(e.interval))throw Error('Mouvement invalide');}
-  else if(e.kind==='marker'){if(e.requestId!==undefined&&(typeof e.requestId!=='string'||! /^[0-9a-f]{16}$/.test(e.requestId)))throw Error('Identifiant frappe invalide');if(!['start','stop','screen-change','neutral','swing'].includes(e.marker)||!num(e.screenAngle)||!(e.info===undefined||e.info===null||(typeof e.info==='string'&&e.info.length<=40)))throw Error('Marqueur invalide');}
+  else if(e.kind==='marker'){if(e.requestId!==undefined&&(typeof e.requestId!=='string'||! /^[0-9a-f]{16}$/.test(e.requestId)))throw Error('Identifiant frappe invalide');if(!['start','stop','screen-change','neutral','swing','clock'].includes(e.marker)||!num(e.screenAngle)||!(e.info===undefined||e.info===null||(typeof e.info==='string'&&e.info.length<=40)))throw Error('Marqueur invalide');}
   else throw Error('Type inconnu');
  }
  return c;
