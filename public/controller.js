@@ -5,13 +5,13 @@ const tracker=createPoseTracker();
 import {createSwingGate} from './swing-gate.js';
 const gate=createSwingGate();let hitBusy=false;
 // P1.4: gesture features for the TV diagnostic only; heading = racket frame of the last centring.
-const strokes=createStrokeFeatures();let heading=null,grip=null;
+const strokes=createStrokeFeatures();let heading=null,grip=null,gripEpoch=0;
 const candidate=()=>$('detector').value==='candidate';
 import {pinFromHash} from './join.js';
 import {createRecorder} from './rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 const sync=createClockSync({fetchTime:fetchServerTime});
-let guided=null,trialPollBusy=false,lastCut=0;
+let guided=null,trialPollBusy=false,lastCut=0,settledCut=null;
 const requestId=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,'0')).join('');
 const $=id=>document.getElementById(id);
 let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,armed=true,poseBusy=false,pending=null,lastPose=0,orientationCount=0,motionCount=0,stats={acceleration:0,rotation:0},lastData=0;
@@ -24,13 +24,13 @@ const saved=sessionStorage.getItem('tennis-token');if(saved)post('/api/join',{to
 $('join').onsubmit=async e=>{e.preventDefault();try{joined(await post('/api/join',{name:$('name').value,pin:$('pin').value}));}catch(e){msg(e.message);}};
 // P1.4: phone clock → server clock, only while recent (re-synchronised every 10 s).
 const clockNow=()=>{const c=sync.get();return c&&performance.now()-c.at<30000?{offset:c.offset,rtt:c.rtt}:null;};
-function queuePose(position,angle,source,at,q){const clock=clockNow();pending={position,angle,source,...(Number.isFinite(at)?{at}:{}),...(q?{q:q.map(x=>Math.round(x*1e4)/1e4)}:{}),...(clock&&Number.isFinite(at)?{clock}:{})};}
+function queuePose(position,angle,source,at,q){const clock=clockNow();pending={position,angle,source,...(Number.isFinite(at)?{at}:{}),...(q?{q:q.map(x=>Math.round(x*1e4)/1e4),grip:gripEpoch}:{}),...(clock&&Number.isFinite(at)?{clock}:{})};}
 setInterval(async()=>{if(!session||!pending||poseBusy||performance.now()-lastPose<45)return;const data=pending;pending=null;poseBusy=true;lastPose=performance.now();try{await post('/api/pose',{token:session.token,...data});}catch(e){$('link').textContent='Position non reçue : '+e.message;}finally{poseBusy=false;}},15);
 for(const el of document.querySelectorAll('[data-aim]'))el.onclick=()=>{aim=Number(el.dataset.aim);queuePose(aim,aim*40,'touch');document.querySelectorAll('[data-aim]').forEach(x=>x.classList.toggle('selected',x===el));msg('Position demandée : '+el.textContent);};
 async function hit(power=.65,at=null){if(!session||hitBusy)return;if(performance.now()-last<(candidate()?90:220)){msg('Patiente entre deux frappes');return;}last=performance.now();hitBusy=true;const rid=requestId(),trialId=candidate()?null:guided?.id,clock=clockNow();strokes.tag(rid);rec.mark('envoi',rid);try{const d=await post('/api/swing',{token:session.token,aim,power,requestId:rid,...(trialId?{trialId}:{}),...(Number.isFinite(at)?{at,sent:performance.now()}:{}),...(clock&&Number.isFinite(at)?{clock}:{})});rec.mark(d.reason,rid);msg(d.reason==='too_far'&&d.window?.status==='early'?'Trop tôt — attends la balle':d.reason==='too_far'&&d.window?.status==='late'?'Trop tard — balle dépassée':labels[d.reason]||'Commande reçue');}catch(e){msg(e.message+' — recharge la page si nécessaire');}finally{hitBusy=false;}}
 $('hit').onclick=()=>hit();
 $('detector').onchange=()=>{gate.reset();armed=true;if(guided&&rec.state().on)rec.cut();$('gateStatus').textContent=candidate()?'G2 expérimental : neutre':'Détecteur G1';};
-function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation complète reçue : vérifie les capteurs.';return;}if(!postureOk(current)){neutral=null;tracker.reset();pending=null;$('motionStatus').textContent='Pointe le haut du téléphone vers la TV, écran vers le ciel, puis Recentrer.';return;}tracker.reset();gate.reset();armed=true;const p=tracker.orientation(current);if(!p){neutral=null;return;}neutral={...current};grip=orientationQuaternion(current);heading=headingInverse(grip);aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée — suivi G1. Petits gestes du poignet.';}
+function calibrate(){if(!current){$('motionStatus').textContent='Aucune orientation complète reçue : vérifie les capteurs.';return;}if(!postureOk(current)){neutral=null;tracker.reset();pending=null;$('motionStatus').textContent='Pointe le haut du téléphone vers la TV, écran vers le ciel, puis Recentrer.';return;}tracker.reset();gate.reset();armed=true;const p=tracker.orientation(current);if(!p){neutral=null;return;}neutral={...current};grip=orientationQuaternion(current);heading=headingInverse(grip);gripEpoch++;aim=0;queuePose(0,0,'motion');$('motionStatus').textContent='Raquette centrée — suivi G1. Petits gestes du poignet.';}
 $('calibrate').onclick=calibrate;
 function onOrientation(e){if(![e.alpha,e.beta,e.gamma].every(Number.isFinite)){if(!neutral)$('motionStatus').textContent='Orientation incomplète : alpha, beta et gamma nécessaires.';return;}orientationCount++;lastData=Date.now();current={alpha:e.alpha,beta:e.beta,gamma:e.gamma,t:performance.now(),absolute:e.absolute};if(!neutral){calibrate();return;}const p=tracker.orientation(current);if(p){aim=Math.max(-1,Math.min(1,p.angle/40));queuePose(p.position,p.angle,'motion',current.t,racketDelta(heading,grip,orientationQuaternion(current)));}}
 function onMotion(e){motionCount++;lastData=Date.now();stats=swingStrength(e);const at=Number.isFinite(e.timeStamp)&&e.timeStamp>0?e.timeStamp:performance.now();
@@ -65,7 +65,8 @@ setInterval(async()=>{
   const r=await fetch('/api/trial-phone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:session.token}),signal:AbortSignal.timeout(2000)});
   if(!r.ok)throw Error('HTTP '+r.status);const {trial}=await r.json();if(!rec.state().on)return;
   const changed=guided?.id!==trial?.id;guided=trial;
-  if(changed||guided&&performance.now()-lastCut>=2000){rec.cut();lastCut=performance.now();}
+  // Cut for the preflight (fresh data) and once at the end of the trial, not every 2 s: fewer files per session.
+  if(changed||guided?.phase==='preflight'&&performance.now()-lastCut>=2000||guided?.phase==='settling'&&settledCut!==guided.id){rec.cut();lastCut=performance.now();if(guided?.phase==='settling')settledCut=guided.id;}
   $('recLabel').disabled=!!guided;$('trialPhone').hidden=!guided;
   if(guided)$('trialPhone').textContent=candidate()?'⚠ Sélectionne G1 (référence) dans les options pour enregistrer l’essai.':'Essai guidé : '+(gestureNames[guided.label]??'geste')+' · '+(guided.mode==='collect'?'collecte seule':'avec le match')+' · suis les consignes sur le PC';
  }catch(e){if(rec.state().on&&guided){$('trialPhone').hidden=false;$('trialPhone').textContent='⚠ Synchronisation de l’essai interrompue';}}

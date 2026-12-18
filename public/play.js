@@ -12,14 +12,15 @@ import {compactAthleteWorld,athleteWorld,racketGeometry} from './athlete3d.js';
 import {racketAxes} from './pose.js';
 import {createHistory,toServer,contactEstimate,contactText} from './sync-diag.js';
 import {classifyStroke,STROKE_NAMES} from './stroke-classifier.js';
+import {PILOT,DRILL_CUES,FED,drillWindow,drillPhase,feedAt,trialOutcome,summarizeDrill} from './drill.js';
 import {createBodyRecorder} from './body-rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),overlay=$('joints'),overlayCtx=overlay.getContext('2d'),captureCanvas=document.createElement('canvas'),tracker=createRoomTracker(),compactTracker=createCompactTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
 let host=null,state=null,connected=false,gen=0,stream=null,pipeline=null,active=false,starting=false,cal=null,rigCal=null,neutral=null,calibration=null,points=null,rawWorld=null,tracked=null,pose=null,lastSeen=-Infinity,lastSent=-Infinity,sending=false,serverLost=true,recording=false,recordBusy=false,beat=0,renderer=null,previousInference=0,fps=0,lastSync=0,compactObserved=null;
 // P1.4: bounded histories on the SERVER clock. Diagnostic and display only: never an engine input.
 const hands=createHistory({span:4000}),anatomy=createHistory({span:4000}),balls=createHistory({span:4000}),rackets=createHistory({span:4000}),phases=createHistory({span:8000});
-const seenSwings=new Set(),seenGestures=new Set(),pendingGestures=[],latency={camera:[],swing:[],gesture:[]},seriesNames={forehand:'coups droits',backhand:'revers',serve:'services',smash:'smashs',no_stroke:'gestes sans frappe'};
-let classRef=null,frameMeta=null,strokeShown=-Infinity,series=null,primed=false;
+const seenSwings=new Set(),seenGestures=new Set(),pendingGestures=[],latency={camera:[],swing:[],gesture:[]};
+let classRef=null,frameMeta=null,strokeShown=-Infinity,primed=false,gripSeen=null,drill=null,lastCut=0,drillFlash=null;
 const keep=(a,v)=>{a.push(v);if(a.length>300)a.shift();},quant=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return Math.round(s[Math.floor((s.length-1)*p)]);};
 const serverNow=()=>toServer(performance.now(),clock.get())?.t??null,side=()=>human()===0?1:-1;
 captureCanvas.width=320;captureCanvas.height=180;const captureCtx=captureCanvas.getContext('2d');
@@ -29,7 +30,7 @@ try{renderer=createCourtRenderer($('court'));}catch(e){notice(e.message+' — ut
 $('court').addEventListener('webglcontextlost',e=>{e.preventDefault();notice('Rendu 3D interrompu. Recharge la page.');stop();renderer=null;});
 const compact=()=>$('trackingMode').value==='compact';
 const human=()=>state?.aiSlot===0?1:0,room=()=>state?.placement==='room'&&state.aiSlot!==null,localLive=t=>active&&!!cal&&!!tracked&&!!pose&&t-lastSeen<250,live=t=>connected&&room()&&state.bodyTracking&&localLive(t);
-function controls(){const ready=!!host&&connected&&!!renderer;$('solo').disabled=!ready||recording||!!calibration;$('start').disabled=!ready||active||starting;$('stop').disabled=!active&&!starting;$('calibrate').disabled=!active||!!calibration||recording;$('cancel').hidden=!calibration;$('feed').disabled=!live(performance.now())||state?.phase!=='ready'||!!calibration;$('record').disabled=recordBusy||(!recording&&(!active||!room()||!cal||!connected));$('hand').disabled=!!calibration||recording;$('trackingMode').disabled=!!calibration||recording;$('poseMode').disabled=compact();}
+function controls(){const ready=!!host&&connected&&!!renderer;$('solo').disabled=!ready||recording||!!calibration||!!(drill&&!drill.finished);$('start').disabled=!ready||active||starting;$('stop').disabled=!active&&!starting;$('calibrate').disabled=!active||!!calibration||recording;$('cancel').hidden=!calibration;$('feed').disabled=!live(performance.now())||state?.phase!=='ready'||!!calibration||!!(drill&&!drill.finished);$('drill').disabled=!!(drill&&!drill.finished)||!recording||!live(performance.now())||!state?.players?.[human()];$('drillStop').disabled=!drill||drill.finished;$('drillCancel').disabled=!drill?.current;$('record').disabled=recordBusy||(!recording&&(!active||!room()||!cal||!connected));$('hand').disabled=!!calibration||recording;$('trackingMode').disabled=!!calibration||recording;$('poseMode').disabled=compact();}
 fetch('/api/host').then(r=>{if(!r.ok)throw Error('Ouvre la page sur le PC hôte');return r.json();}).then(h=>{host=h;text('join','Code : '+h.pin);if(h.addresses[0]){drawQr(joinLink(h.addresses[0],h.pin));$('qr').title=h.addresses[0];}else text('join','Code : '+h.pin+' · aucune adresse Wi-Fi trouvée');controls();}).catch(e=>notice(e.message));
 const events=new EventSource('/api/events');events.onmessage=e=>{state=JSON.parse(e.data);connected=true;onState(state);text('status','Serveur connecté');text('p0',state.players[0]??'Joueur 1');text('p1',state.players[1]??'Joueur 2');text('score',state.score.join(' : '));const name=room()?state.players[human()]:state.players.find((p,i)=>p&&i!==state.aiSlot);text('phone',name?'Connecté : '+name:'En attente du téléphone');$('qr').hidden=!!name;controls();};events.onerror=()=>{connected=false;text('status','Serveur déconnecté');controls();};
 function drawQr(value){if(typeof qrcode!=='function')return;const q=qrcode(0,'M');q.addData(value);q.make();const n=q.getModuleCount(),k=$('qr'),cell=5,c=k.getContext('2d');k.width=k.height=(n+8)*cell;c.fillStyle='#fff';c.fillRect(0,0,k.width,k.height);c.fillStyle='#000';for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))c.fillRect((j+4)*cell,(i+4)*cell,cell,cell);}
@@ -41,7 +42,8 @@ function onState(s){
  if(!Number.isFinite(s.t))return;const h=s.aiSlot===0?1:0;
  phases.push(s.t,[s.phase==='ready'&&s.serve===h?1:0]);
  if(s.placement==='room'&&s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(4,s.ball.z??8)));
- const rk=s.diag?.racket?.[h];if(rk)rackets.push(rk.sensed??rk.at,rk.q);
+ // A new centring (grip epoch) invalidates every older racket orientation.
+ const rk=s.diag?.racket?.[h];if(rk){if(rk.grip!==gripSeen){gripSeen=rk.grip;rackets.clear();}rackets.push(rk.sensed??rk.at,rk.q);}
  for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h)onSwing(w);}
  for(const g of s.diag?.gestures??[]){const k='g'+g.arrival;if(seenGestures.has(k))continue;seenGestures.add(k);if(primed&&g.slot===h)pendingGestures.push(g);}
  primed=true;
@@ -50,7 +52,7 @@ const reasonText={serve:'service',return:'frappe acceptée',too_far:'hors zone',
 function onSwing(w){
  if(Number.isFinite(w.detect)){const l=w.arrival-w.detect;keep(latency.swing,l);text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : détection téléphone → serveur '+Math.round(l)+' ms ±'+Math.round(w.uncertainty)+' · médiane '+quant(latency.swing,.5)+' ms');}
  else text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : heure de détection non transmise (horloge du téléphone absente)');
- if(series?.requested==='no_stroke'&&series.n<series.count)series.triggers++;
+ drillAttach('swings',{t:w.detect??w.arrival,reason:w.reason,requestId:w.requestId});
 }
 // Racket head on the court at server time t, from the camera wrist/elbow and the phone frame at that time.
 const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=rackets.at(t,{maxGap:150,interpolate:false}),axes=q?racketAxes(q.value,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap};}};
@@ -58,30 +60,78 @@ function processGestures(){
  const now=serverNow();
  while(pendingGestures.length){const e=pendingGestures[0];if(e.peak!==null&&now!==null&&now<e.peak+300)return;pendingGestures.shift();showStroke(e);}
 }
+const SOURCES={fusion:'téléphone + caméra',phone:'téléphone seul',camera:'caméra seule','camera+context':'bras levé + contexte de jeu',context:'contexte de jeu seul',none:'aucune mesure'};
 function showStroke(e){
- const features={...e.features,start:e.start,peak:e.peak,end:e.end},timed=e.peak!==null;
- // The requested label of a series is NEVER given to the classifier.
- const c=classifyStroke({features,samples:timed?anatomy.window(e.start-400,e.end+300).map(s=>({t:s.t,pose:s.value})):[],context:{serve:timed&&phases.window(e.start-600,e.start-1).at(-1)?.value[0]===1,hand:$('hand').value}});
- if(!timed)c.reasons.push('horloge du téléphone absente : caméra non alignée');
- const contact=timed&&balls.at(e.peak,{maxGap:120})?contactEstimate({t:e.peak,uncertainty:e.uncertainty,hand:heads,ball:balls,compact:compact()}):null;
+ // Camera evidence is used only when both clocks are known and precise enough to align it.
+ const features={...e.features,start:e.start,peak:e.peak,end:e.end},timed=e.peak!==null,pc=clock.get(),unc=Math.max(e.uncertainty??0,pc?pc.rtt/2:Infinity),aligned=timed&&unc<=40;
+ // The requested label of a drill trial is NEVER given to the classifier.
+ const c=classifyStroke({features,samples:aligned?anatomy.window(e.start-400,e.end+300).map(s=>({t:s.t,pose:s.value})):[],context:{serve:timed&&phases.window(e.start-600,e.start-1).at(-1)?.value[0]===1,hand:$('hand').value}});
+ if(!timed)c.reasons.push('horloge du téléphone absente : caméra non alignée');else if(!aligned)c.reasons.push('horloges imprécises (±'+Math.round(unc)+' ms) : caméra non utilisée');
+ const contact=aligned&&balls.at(e.peak,{maxGap:120})?contactEstimate({t:e.peak,uncertainty:unc,hand:heads,ball:balls,compact:compact()}):null;
  const shownAt=serverNow();if(timed&&shownAt!==null)keep(latency.gesture,shownAt-e.peak);
  strokeShown=performance.now();$('stroke').hidden=false;$('stroke').className='stroke '+c.label;
- text('stroke',c.label==='unknown'||c.label==='no_stroke'?STROKE_NAMES[c.label]+'\n'+(c.label==='unknown'?c.reasons.at(-1):'rotation faible'):STROKE_NAMES[c.label]+' détecté\nconfiance '+Math.round(c.confidence*100)+' %'+(c.reasons.some(r=>/seul/.test(r))?' · une seule source':''));
+ text('stroke',c.label==='unknown'||c.label==='no_stroke'?STROKE_NAMES[c.label]+'\n'+(c.label==='unknown'?c.reasons.at(-1):'rotation faible'):STROKE_NAMES[c.label]+' détecté\n'+SOURCES[c.sources]+' · indice '+c.confidence.toFixed(2));
  $('contact').hidden=!contact;if(contact)text('contact',contactText(contact,side(),compact()));
- text('strokeWhy','Geste candidat (expérimental, sans effet sur le jeu) : '+STROKE_NAMES[c.label]+(c.candidate?' (candidat '+STROKE_NAMES[c.candidate]+')':'')+' · '+c.reasons.join(' · '));
- let requested='none',index=0;
- if(series&&series.n<series.count){requested=series.requested;index=series.n;series.n++;series.results.push(c.label);if(series.n>=series.count)series.done=true;seriesView();}
- if(host&&recording)post('/api/diag-label',{series:series?.id??'0000000000000000',index,requested,predicted:c.label,confidence:c.confidence,...(timed?{gestureAt:e.peak}:{}),...(e.requestId?{requestId:e.requestId}:{}),...(contact?.status==='estimated'?{contact:{lateral:contact.lateral,height:contact.height}}:{})}).catch(()=>{});
+ text('strokeWhy','Geste candidat (expérimental, sans effet sur le jeu) : '+STROKE_NAMES[c.label]+(c.candidate?' (candidat '+STROKE_NAMES[c.candidate]+')':'')+' · '+SOURCES[c.sources]+' · indice heuristique '+c.confidence.toFixed(2)+' (pas une probabilité validée) · '+c.reasons.join(' · '));
+ if(timed)drillAttach('gestures',{peak:e.peak,predicted:c.label,confidence:c.confidence,sources:c.sources,rotation:features.peakRotation,requestId:e.requestId,shadow:e.shadow});else drillUnattributed(e.arrival);
+ const ev=c.evidence,ph=ev?.phone,cam=ev?.camera;
+ if(host&&recording)post('/api/diag-label',{series:'0000000000000000',index:0,requested:'none',predicted:c.label,confidence:c.confidence,sources:c.sources,...(timed?{gestureAt:e.peak}:{}),...(e.requestId?{requestId:e.requestId}:{}),...(contact?.status==='estimated'?{contact:{lateral:contact.lateral,height:contact.height}}:{}),
+  evidence:{upRate:ph?.side===null?null:features.upRate,verticality:ph?.verticality??null,maxY:cam?.observed?cam.maxY:null,cameraSide:cam?.observed?cam.side:null,uncertainty:Number.isFinite(unc)?unc:null}}).catch(()=>{});
 }
-// Guided series: requested labels are ground truth for comparison only.
-const newId=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,'0')).join('');
-function seriesView(){
- if(!series){text('seriesStatus','Aucune série. Les étiquettes demandées servent seulement à comparer.');$('series').textContent='Démarrer la série';return;}
- const ok=series.results.filter(l=>l===series.requested).length,count={};for(const l of series.results)count[l]=(count[l]??0)+1;
- text('seriesStatus',(series.done?'Série terminée':'Fais des '+seriesNames[series.requested]+' : '+series.n+'/'+series.count)+' · reconnus '+ok+'/'+series.n+' · '+Object.entries(count).map(([k,v])=>STROKE_NAMES[k]+' '+v).join(', ')+(series.requested==='no_stroke'?' · frappes déclenchées '+series.triggers:''));
- $('series').textContent=series.done?'Nouvelle série':'Arrêter la série';
+// P1.4.1 guided drill. Ids, windows and the requested label come from the SERVER trial (M1 protocol);
+// detections only fill a trial; a trial without any event is still counted. Nothing starts without
+// the PC recording that Ludovic switched on himself (consent), and the phone REC is checked by the preflight.
+function drillAttach(kind,item){
+ if(!drill)return;const t=kind==='swings'?item.t:item.peak;
+ const target=[drill.current,...drill.results].find(r=>r?.window&&Number.isFinite(t)&&t>=r.window.gesture[0]&&t<=r.window.gesture[1]);
+ if(!target){drill.outside++;return;}
+ if(target.done){target.late++;return;} // arrived after its trial was closed: kept apart, never rewrites the outcome
+ target[kind].push(item);drillView();
 }
-$('series').onclick=()=>{if(series&&!series.done){series.done=true;seriesView();return;}series={id:newId(),requested:$('seriesLabel').value,count:Math.max(1,Math.min(30,Math.round(Number($('seriesCount').value)||10))),n:0,results:[],triggers:0,done:false};seriesView();};
+function drillUnattributed(arrival){const c=drill?.current;if(c?.window&&arrival>=c.window.gesture[0]&&arrival<=c.window.end+1500)c.unattributed++;else if(drill)drill.outside++;}
+function closeTrial(c,status,reason){
+ c.status=status;c.reason=reason??null;c.done=true;c.outcome=trialOutcome(c);drill.results.push(c);drill.current=null;drill.index++;rec.cut();
+ drillFlash={at:performance.now(),ok:c.outcome.correct,text:status!=='complete'?'ESSAI '+(status==='cancelled'?'ANNULÉ':'INCOMPLET'):c.outcome.correct?'✓ '+(c.label==='noise'?'AUCUNE FRAPPE':DRILL_CUES[c.label]):'✗ '+(c.label==='noise'?(c.outcome.falseTriggers?'FRAPPE DÉCLENCHÉE':'GESTE LU : '+STROKE_NAMES[c.outcome.predicted]?.toUpperCase()):c.outcome.predicted==='none'?'AUCUN GESTE MESURÉ':'LU : '+(STROKE_NAMES[c.outcome.predicted]??c.outcome.predicted).toUpperCase())};
+ if(reason==='Pré-vol expiré'){drill.stop=true;drill.status='Pré-vol expiré : vérifie que l’enregistrement du téléphone est actif.';}
+ else if(status!=='complete'&&drill.retries<10&&!drill.stop){drill.program.push(c.label);drill.retries++;}
+}
+async function drillStep(){
+ if(!drill||drill.busy||drill.finished)return;drill.busy=true;
+ try{
+  if(!drill.current){
+   if(drill.stop||drill.index>=drill.program.length){drill.finished=true;drill.status=drill.status??'Séance terminée.';return;}
+   if(!recording){drill.status='Enregistrement du PC arrêté : séance suspendue.';return;}
+   const label=drill.program[drill.index];
+   await post('/api/reset',{mode:'solo',immersive:true});
+   const v=(await post('/api/trial',{action:'prepare',label,hand:$('hand').value,mode:'play',profile:'drill',bust:compact()})).trial;
+   drill.current={id:v.id,label,status:'preflight',window:null,gestures:[],swings:[],unattributed:0,late:0,fed:false,feedError:null};drill.status=null;rec.cut();lastCut=performance.now();return;
+  }
+  const c=drill.current,v=(await post('/api/trial',{action:'status'})).trial;drill.view=v;
+  if(!v||v.id!==c.id){closeTrial(c,'error','Essai introuvable sur le serveur');return;}
+  if(v.result){closeTrial(c,v.result.status,v.result.reason);return;}
+  if(v.phase==='preflight'){if(performance.now()-lastCut>=2000){rec.cut();lastCut=performance.now();}if(v.ready&&!drill.stop){const s=(await post('/api/trial',{action:'start',trialId:c.id})).trial;c.window=drillWindow(s.started);}return;}
+  if(!c.window&&Number.isFinite(v.started))c.window=drillWindow(v.started);
+  // One cut when the trial ends so its frames reach the server before it closes (see controller.js).
+  if(v.phase==='settling'&&!c.settledCut){c.settledCut=true;rec.cut();lastCut=performance.now();}
+  const now=serverNow();
+  if(FED.includes(c.label)&&!c.fed&&now!==null&&c.window&&now>=feedAt(c.window)){
+   // The coach feeds the ball to the requested side of the player (right-handed forehand = player's right).
+   c.fed=true;const h=human(),dom=$('hand').value==='left'?-1:1,off=c.label==='forehand'?45:c.label==='backhand'?-45:0,y=(state?.paddles?.[h]??270)+off*dom*(h===0?1:-1);
+   post('/api/room-feed',{trialId:c.id,aim:Math.max(-1,Math.min(1,(y-270)/172))}).catch(e=>{c.feedError=e.message;});
+  }
+ }catch(e){drill.status='⚠ '+e.message;}finally{drill.busy=false;drillView();}
+}
+const pct=r=>r===null?'—':Math.round(r*100)+' %';
+function drillView(){
+ if(!drill){text('drillStatus','Séance guidée : 40 essais sur le court (coups droits, revers, services, smashs, déplacements sans frappe). Démarre l’enregistrement du PC et celui du téléphone d’abord.');text('drillSummary','');return;}
+ const c=drill.current,v=drill.view,s=summarizeDrill(drill.results.map(r=>r.outcome));
+ text('drillStatus',(drill.finished?'Séance terminée':'Essai '+Math.min(drill.index+1,drill.program.length)+'/'+drill.program.length+(c?' · '+DRILL_CUES[c.label]+' · '+(c.window?drillPhase(c.window,serverNow())??'départ':'vérification des 3 sources')+(c.status==='preflight'&&v?.counts?' (téléphone '+v.counts.motion+'/'+v.counts.orientation+' · corps '+v.counts.body+' · jeu '+v.counts.game+')':''):''))+(c?.feedError?' · balle non présentée : '+c.feedError:'')+(drill.status?' · '+drill.status:''));
+ text('drillSummary',Object.entries(s.per).map(([l,p])=>DRILL_CUES[l].toLowerCase()+' '+p.correct+'/'+p.n+(p.notComplete?' (+'+p.notComplete+' non complets)':'')).join(' · ')+(s.complete?' · inversions CD↔RV '+s.swaps+' · frappes fantômes '+s.falseTriggers+' · services manqués '+s.missedServes+' · doublons '+s.duplicates:'')+(drill.outside?' · hors essai '+drill.outside:'')+(drill.results.some(r=>r.late)?' · tardifs '+drill.results.reduce((a,r)=>a+r.late,0):''));
+ $('drill').textContent=drill.finished?'Nouvelle séance guidée':'Séance en cours…';
+}
+$('drill').onclick=()=>{if(drill&&!drill.finished)return;drill={program:[...PILOT],index:0,results:[],current:null,outside:0,retries:0,stop:false,finished:false,busy:false,status:null,view:null};drillView();};
+$('drillStop').onclick=()=>{if(drill&&!drill.finished){drill.stop=true;drill.status='Arrêt après cet essai.';drillView();}};
+$('drillCancel').onclick=()=>{const c=drill?.current;if(c)post('/api/trial',{action:'cancel',trialId:c.id}).catch(e=>{drill.status='⚠ '+e.message;});};
 function lose(){if(!serverLost&&host){serverLost=true;post('/api/body',{lost:true}).catch(()=>{});}}
 function clearTrack(){classRef=null;hands.clear();anatomy.clear();cal=null;rigCal=null;neutral=null;tracked=null;pose=null;tracker.clear();compactTracker.clear();compactObserved=null;display.reset();lastSeen=-Infinity;lose();}
 async function stop(){gen++;active=false;starting=false;calibration=null;clearTrack();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;pipeline?.stop();pipeline=null;points=null;rawWorld=null;ctx.clearRect(0,0,320,180);text('inferenceStatus','Suivi arrêté');camera('Caméra arrêtée.');if(recording)await stopRecording();controls();}
@@ -172,7 +222,7 @@ function drawOverlay(joints){
  overlayCtx.fillStyle='#ffcb66';for(const p of Object.values(joints)){if(!p)continue;overlayCtx.beginPath();overlayCtx.arc(p.x*w,p.y*h,Math.max(3,h/240),0,2*Math.PI);overlayCtx.fill();}
 }
 async function sendBody(t){if(!host||sending||!room()||!connected||t-lastSent<50)return;if(!localLive(t)){lose();return;}lastSent=t;sending=true;serverLost=false;try{await post('/api/body',{position:tracked.x,depth:tracked.z,hand:$('hand').value,at:t});}catch(e){serverLost=true;text('status',e.message);}finally{sending=false;if(!localLive(performance.now()))lose();}}
-const rec=createBodyRecorder({send:d=>post('/api/body-capture',d),render:s=>{text('recStatus',(s.on?'● Capture active':'Capture arrêtée')+' · '+s.sent+' segments · '+s.queue+' en attente'+(s.error?' · '+s.error:''));},timebase:()=>clock.get(),meta:()=>({hand:$('hand').value,calibration:null})});
+const rec=createBodyRecorder({send:d=>post('/api/body-capture',d),render:s=>{text('recStatus',(s.on?'● Capture active':'Capture arrêtée')+' · '+s.sent+' segments · '+s.queue+' en attente'+(s.error?' · '+s.error:''));},timebase:()=>clock.get(),meta:()=>({hand:$('hand').value,calibration:null,...(drill?.current?{trialId:drill.current.id}:{})})});
 async function stopRecording(){if(!recording)return;recording=false;rec.stop();recordBusy=true;controls();try{await post('/api/trace',{on:false});}catch(e){notice(e.message);}finally{recordBusy=false;$('record').textContent='Enregistrer articulations + jeu';controls();}}
 $('record').onclick=async()=>{if(recording){await stopRecording();return;}recordBusy=true;controls();try{const sync=await clock.sync();if(!sync||sync.rtt>150||!active||!room())throw Error('Synchronisation ou suivi indisponible');await post('/api/trace',{on:true});if(!active){await post('/api/trace',{on:false});return;}recording=true;rec.start();beat=performance.now();lastSync=beat;$('record').textContent='Arrêter l’enregistrement';notice('Articulations et jeu enregistrés sur le PC. Active aussi l’enregistrement du téléphone pour les trois sources.');}catch(e){notice(e.message);}finally{recordBusy=false;controls();}};
 let lastUi=0,lastVisual=0,visualFps=0;
@@ -180,6 +230,9 @@ let lastUi=0,lastVisual=0,visualFps=0;
 function racketNow(){const now=serverNow(),q=rackets.last();return now!==null&&q&&now-q.t<400?racketAxes(q.value,side()):null;}
 function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  if(c){const n=Math.ceil(Math.max(0,(c.compact?3000:5000)-(t-c.start))/1000),list=c.compact?compactSteps:steps;cue=list[c.step]+' · '+(n||c.reason);camera('Repère '+(c.step+1)+'/'+list.length+' — '+list[c.step].toLowerCase()+' · '+(n?'attente':c.reason.toLowerCase()));}
+ else if(drill?.current){const d=drill.current,p=d.window?drillPhase(d.window,serverNow()):null,name=DRILL_CUES[d.label];
+  cue=!d.window?'VÉRIFICATION DES 3 SOURCES':p==='countdown'?'PROCHAIN : '+name+' · '+Math.max(1,Math.ceil((d.window.countdown[1]-serverNow())/1000)):p==='neutral'?'PRÊT — IMMOBILE':p==='prepare'?(FED.includes(d.label)?'BALLE ! ':'')+name:p==='hit'?(d.label==='noise'?'BOUGE SANS FRAPPER':d.label==='serve'?'SERS !':'FRAPPE ! '+name):'…';hit=p==='hit'&&d.label!=='noise';}
+ else if(drillFlash&&t-drillFlash.at<1800){cue=drillFlash.text;hit=drillFlash.ok;}
  else if(state?.placement==='room'&&state.aiSlot===null&&localLive(t))cue='APERÇU DU JOUEUR · connecte le téléphone';
  else if(state?.placement==='room'&&state.aiSlot===null)cue=!active?'Active la caméra':!cal?'Calibre la pièce':'Replace-toi dans le cadre';
  else if(!room())cue='Sélectionne Nouveau solo 3D et connecte le téléphone';
@@ -199,7 +252,7 @@ function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  if(t-strokeShown>2500){$('stroke').hidden=true;$('contact').hidden=true;}
  controls();
 }
-function loop(t){try{if(lastVisual)visualFps=visualFps*.92+.08*1000/Math.max(1,t-lastVisual);else visualFps=60;lastVisual=t;if(active)pipeline?.request(video,t,{capture:frameMeta?.captureTime??null});processGestures();if(active&&!recording&&t-lastSync>10000){lastSync=t;clock.sync();}pose=compact()?(t-lastSeen<250?compactObserved:null):display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
+function loop(t){try{if(lastVisual)visualFps=visualFps*.92+.08*1000/Math.max(1,t-lastVisual);else visualFps=60;lastVisual=t;if(active)pipeline?.request(video,t,{capture:frameMeta?.captureTime??null});processGestures();if(drill&&!drill.finished&&!drill.busy&&t-(drill.tick??0)>250){drill.tick=t;drillStep();}if(active&&!recording&&t-lastSync>10000){lastSync=t;clock.sync();}pose=compact()?(t-lastSeen<250?compactObserved:null):display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
  if(recording){rec.tick();if(t-beat>5000){beat=t;post('/api/trace',{on:true,beat:true}).catch(e=>{notice('Trace interrompue : '+e.message);stopRecording();});}if(t-lastSync>10000){lastSync=t;clock.sync();}}
  let renderState=state,renderTracking=live(t);
  if(state?.placement==='room'&&state.aiSlot===null&&localLive(t)){renderState={...state,aiSlot:1,players:['Aperçu de ton corps',null],paddles:[270,270],depths:[100,860]};placeRoom(renderState,0,tracked.x,tracked.z);renderTracking=true;}

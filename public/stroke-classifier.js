@@ -16,7 +16,9 @@ export const THRESHOLDS=Object.freeze({minConfidence:.6,phoneUp:150,phoneFull:50
 const fin=Number.isFinite,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
 const round=c=>Math.round(clamp(c,0,1)*100)/100;
 // Below the confidence threshold the candidate is shown as undetermined, never forced.
-const result=(label,confidence,reasons,evidence,T=THRESHOLDS)=>label!=='unknown'&&confidence<T.minConfidence?{label:'unknown',candidate:label,confidence:round(confidence),reasons:[...reasons,'confiance insuffisante pour : '+STROKE_NAMES[label]],evidence}:{label,confidence:round(confidence),reasons,evidence};
+// confidence is a heuristic index, not a validated probability. sources names what decided.
+const sourcesOf=e=>{const p=e?.phone&&e.phone.side!==null,c=!!e?.camera?.observed;return p&&c?'fusion':p?'phone':c?'camera':'none';};
+const result=(label,confidence,reasons,evidence,T=THRESHOLDS,sources=sourcesOf(evidence))=>label!=='unknown'&&confidence<T.minConfidence?{label:'unknown',candidate:label,confidence:round(confidence),sources,reasons:[...reasons,'indice insuffisant pour : '+STROKE_NAMES[label]],evidence}:{label,confidence:round(confidence),sources,reasons,evidence};
 export function phoneEvidence(features,hand='right',T=THRESHOLDS){
  if(!features||features.partial)return null;
  const dom=hand==='left'?-1:1,v=verticality(features),up=features.upRate;
@@ -50,10 +52,11 @@ export function classifyStroke({features,samples=[],context={}},T=THRESHOLDS){
  if(phone.rotation<T.noStroke&&(!camera?.observed||camera.range<T.still))return result('no_stroke',.65,['rotation faible ('+phone.rotation+' °/s)'],evidence,T);
  const overhead=camera?.observed?camera.maxY>=T.overheadY:camera?.exitHigh;
  if(overhead){
+  // Serve vs smash is decided by the GAME CONTEXT only (not by the gesture); said so in reasons.
   const label=context.serve?'serve':'smash';
-  reasons.push(camera?.observed?'poignet au-dessus de la tête':'poignet sorti par le haut',context.serve?'contexte : à toi de servir':'contexte : échange en cours');
+  reasons.push(camera?.observed?'poignet au-dessus de la tête':'poignet sorti par le haut',context.serve?'service déduit du contexte (à toi de servir)':'smash déduit du contexte (échange en cours)');
   let c=camera?.observed?.8:.6;if(fin(phone.verticality)&&phone.verticality<.5){c+=.1;reasons.push('rotation surtout horizontale');}
-  return result(label,c,reasons,evidence,T);
+  return result(label,c,reasons,evidence,T,camera?.observed?'camera+context':'context');
  }
  if(context.serve&&camera?.observed&&camera.maxY>T.groundY){reasons.push('à toi de servir mais bras pas assez haut');return result('unknown',.4,reasons,evidence,T);}
  // Groundstroke side: phone rotation about the vertical and/or wrist path relative to the shoulders.
@@ -64,7 +67,7 @@ export function classifyStroke({features,samples=[],context={}},T=THRESHOLDS){
  const side=p||c;
  if(!side)return result('unknown',.35,[...reasons,'côté du coup non déterminé'],evidence,T);
  const label=side>0?'forehand':'backhand';
- if(p&&c){reasons.push('téléphone et caméra concordants');return result(label,.75+.15*Math.max(phone.strength,camera.both?1:.5),reasons,evidence,T);}
- if(p){reasons.push('téléphone seul (rotation '+(side>0?'côté coup droit':'côté revers')+')');return result(label,.55+.15*phone.strength,reasons,evidence,T);}
- reasons.push('caméra seule');return result(label,camera.both?.65:.5,reasons,evidence,T);
+ if(p&&c){reasons.push('téléphone et caméra concordants');return result(label,.75+.15*Math.max(phone.strength,camera.both?1:.5),reasons,evidence,T,'fusion');}
+ if(p){reasons.push('téléphone seul (rotation '+(side>0?'côté coup droit':'côté revers')+')');return result(label,.55+.15*phone.strength,reasons,evidence,T,'phone');}
+ reasons.push('caméra seule');return result(label,camera.both?.65:.5,reasons,evidence,T,'camera');
 }
