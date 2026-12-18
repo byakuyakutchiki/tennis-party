@@ -108,7 +108,7 @@ Un **fait serveur** ne dépend pas de l'horloge du téléphone : une frappe fant
 - Séance guidée simulée complète, **synthétique** (Chrome sans écran, Radeon, caméra et téléphone simulés, port isolé 3190) : toutes les vérifications passent.
   - **Séance :** 41 essais menés au bout en 610 s, le 41e étant le service rejoué après une perte du corps volontaire.
   - **Résultats :** coups droits 10/10, revers 9/10 (essai sans geste volontaire), services 5/5 (+1 incomplet rejoué), smashs 5/5, non-frappes 7/10 (3 frappes fantômes volontaires) ; **le rapport fichiers est égal au décompte de la TV**.
-  - **Nouveaux compteurs :** 32 requêtes G1, 19 acceptées, 13 refusées (), 1 frappe non déclenchée ; 0 tardif, 0 hors essai, 0 non vérifiable, 0 écart d'identifiant, 0 geste non classé.
+  - **Nouveaux compteurs :** 32 requêtes G1, 19 acceptées, 13 refusées (motif « hors zone »), 1 frappe non déclenchée ; 0 tardif, 0 hors essai, 0 non vérifiable, 0 écart d'identifiant, 0 geste non classé.
   - **Décalage d'horloge téléphone par segment :** max 0,2 ms sur 161 segments (simulation locale, non représentatif du Wi-Fi).
   - **C450 en ombre :** 27/30 essais de coup et 0/10 non-frappes (contre 29/30 au passage précédent ; même scénario synthétique, gestes simulés à seuil, écart non interprétable).
   - **Classification affichée 309 ms après le pic** (p50).
