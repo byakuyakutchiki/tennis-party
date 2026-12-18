@@ -56,3 +56,54 @@ export function createRoomTracker({tau=45,maxGap=250}={}){
   last=last?{x:last.x+(p.x-last.x)*a,z:last.z+(p.z-last.z)*a}:p;at=t;return {...last};
  }};
 }
+
+// Compact salon: shoulders are the observed root. Depth is FIXED, not measured.
+// Coordinates are mirrored as on TV; no lower-body landmarks are required.
+const seen=p=>valid(p)&&p.visibility>=.65;
+const shoulders=[11,12],compactJoints=[0,11,12,13,14,15,16,23,24,25,26,27,28];
+export function compactPoint(points){
+ if(!shoulders.every(i=>seen(points?.[i])))return null;
+ return {x:1-(points[11].x+points[12].x)/2,y:(points[11].y+points[12].y)/2};
+}
+export function compactNeutral(points,world,aspect){
+ const center=compactPoint(points);
+ if(!center||!fin(aspect)||aspect<=0)return null;
+ const a=points[11],b=points[12],dx=(b.x-a.x)*aspect,span=Math.hypot(dx,b.y-a.y);
+ // Neutral facing TV; fixed image scale derived from measured shoulder width.
+ if(span<.06||Math.abs(dx)<.06)return null;
+ const wa=world?.[11],wb=world?.[12];
+ const ws=wa&&wb&&[wa.x,wa.y,wa.z,wb.x,wb.y,wb.z].every(fin)?Math.hypot(wa.x-wb.x,wa.y-wb.y,wa.z-wb.z):0;
+ return {aspect,scale:span/.86,sign:Math.sign(dx),worldScale:ws>.06?ws/.86:null};
+}
+export function calibrateCompact(left,right,center,ref){
+ if(![left,right,center].every(p=>p&&fin(p.x)&&fin(p.y))||!ref||!fin(ref.scale)||ref.scale<=0)throw Error('Épaules visibles au centre nécessaires');
+ if(right.x-left.x<.08||center.x-left.x<.025||right.x-center.x<.025)throw Error('Écarte légèrement les repères gauche et droite, puis reviens au centre');
+ return {left:left.x,right:right.x,center:center.x,ref:{...ref}};
+}
+export function mapCompact(points,cal){
+ const p=compactPoint(points);
+ if(!p||!cal)return null;
+ const dx=p.x-cal.center,span=dx<0?cal.center-cal.left:cal.right-cal.center;
+ if(!fin(span)||span<=0)return null;
+ return {x:clamp(dx/span,-1,1),z:0};
+}
+export function createCompactTracker({tau=85,maxGap=250}={}){
+ let cal=null,last=null,at=null;
+ return {set(c){cal=c;last=null;at=null;},clear(){cal=null;last=null;at=null;},update(points,t){
+  const next=mapCompact(points,cal);if(!next||!fin(t)||at!==null&&t<=at)return null;
+  const a=at===null||t-at>maxGap?1:1-Math.exp(-(t-at)/tau);
+  last={x:last?last.x+(next.x-last.x)*a:next.x,z:0};at=t;return {...last};
+ }};
+}
+export function compactPose(points,world,ref){
+ const c=compactPoint(points);
+ if(!c||!ref||!fin(ref.scale)||ref.scale<=0)return null;
+ const a=world?.[11],b=world?.[12],hasZ=fin(ref.worldScale)&&ref.worldScale>0&&[a?.z,b?.z].every(fin);
+ const rootZ=hasZ?(a.z+b.z)/2:0,out={};
+ for(const j of compactJoints){
+  const p=points?.[j];if(!seen(p))continue;
+  const z=hasZ&&fin(world?.[j]?.z)?-(world[j].z-rootZ)/ref.worldScale:0;
+  out[j]={x:(p.x-(1-c.x))*ref.aspect*ref.sign/ref.scale,y:(c.y-p.y)/ref.scale,z};
+ }
+ return out;
+}
