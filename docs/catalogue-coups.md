@@ -2,11 +2,15 @@
 
 Ce document ne décrit **pas** ce que le jeu sait faire aujourd'hui. Il fixe ce que chaque coup devra prouver, et à quel stade il en est. Un statut ne monte que sur une preuve citée (SHA, test, essai daté).
 
-**Statuts**
+**Statuts** (vocabulaire du protocole 0111-G)
+- **non fait** ;
 - **spécifié** : fiche écrite, rien d'implémenté ;
-- **synthétique** : tests automatiques verts, sans humain ;
-- **humain** : essayé par Ludovic, avec son retour noté ;
-- **accepté** : Ludovic le valide comme sensation de tennis.
+- **codé non vérifié** ;
+- **démontré synthétiquement** : tests automatiques et recette navigateur verts, sans humain ;
+- **validé en vrai** : essayé par Ludovic, avec son retour noté ;
+- **accepté par Ludovic** : il le valide comme sensation de tennis.
+
+**Brique commune du lot A — rencontre du tamis (coup droit et revers, les deux faces)** : **démontré synthétiquement** (code `c43abd6`, CI 235/235, navigateur 74/74, rapport 0114-C). Option « Contact tamis » de l'entraînement seulement. Elle ne fait monter aucune fiche ci-dessous : la direction, la hauteur, le type de coup et la puissance ne sont pas encore codés (lots B, B2, C).
 
 **Axes indépendants** : une volée peut être un coup droit ou un revers, et un lob aussi. Un coup n'est pas une classe exclusive.
 
