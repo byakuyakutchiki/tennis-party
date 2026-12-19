@@ -1,7 +1,7 @@
 // P1.5 (0087-G) — SYNTHETIC tests of the solo gesture training: verdicts, sequence, engine practice mode.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -10,6 +10,7 @@ import {newGame,reset,setPlacement,bodyPosition,swingResult,tick} from '../engin
 import {LOB_Z,roomLine} from '../public/room-rules.js';
 import {strikeWindow} from '../public/strike-window.js';
 import {createApp} from '../server.mjs';
+import {createRecorder} from '../public/rec.js';
 // A corroborated gesture by default: started 200 ms before its peak, camera involved (fusion / raised arm seen).
 const G=(label,peak,extra={})=>({label,peak,start:peak-200,sources:['serve','smash'].includes(label)?'camera+context':'fusion',reasons:['raison test'],...extra});
 test('judge: right, wrong, undetermined, too small, none — each with an explanation',()=>{
@@ -103,13 +104,39 @@ test('0089-G server: training and recordings never mix (PC trace, phone REC, mea
  const {admin}=await (await fetch(base+'/api/host')).json();await post('/api/reset',{admin,mode:'solo',immersive:true});const {body:{token}}=await post('/api/join',{name:'Ludo',pin:'123456'});
  await post('/api/trace',{admin,on:true});const a=await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});
  assert.equal(a.status,409);assert.match(a.body.error,/Enregistrement PC en cours/);assert.equal(app.g.training,undefined);
- await post('/api/trace',{admin,on:false});assert.equal((await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false})).status,200);
+ // 0090-G: the consented PC trace is non-empty (samples every 33 ms) and its file is written at its stop, BEFORE the training.
+ await new Promise(r=>setTimeout(r,150));await post('/api/trace',{admin,on:false});
+ const snap=()=>readdirSync(dir).sort().map(f=>[f,readFileSync(join(dir,f),'utf8')]),before=snap();assert.ok(before.length>=1,'consented trace written at its stop');
+ assert.equal((await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false})).status,200);
  const tr=await post('/api/trace',{admin,on:true});assert.equal(tr.status,409,'no PC recording while training');assert.match(tr.body.error,/Retour/);
  const tri=await post('/api/trial',{admin,action:'prepare',label:'forehand',hand:'right',mode:'play',profile:'drill',bust:true});assert.equal(tri.status,409,'no measured trial while training');
  const cap=await post('/api/capture',{token,id:'0011223344556677',capture:{}});assert.equal(cap.status,409);assert.match(cap.body.error,/gardé sur le téléphone/);
- assert.equal(readdirSync(dir).length,0,'nothing written during the training');
+ assert.deepEqual(snap(),before,'nothing written, changed or deleted during the training');
  await post('/api/practice',{admin,action:'stop'});
- const again=await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});assert.equal(again.status,409,'phone REC seen in the last 15 s blocks a new training');assert.match(again.body.error,/téléphone/);
+});
+test('0090-G server: phone REC is an explicit state — declared before the first segment, refused during training; consented segments kept and written later',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tp152-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep),recBeatMs:300});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const base='http://127.0.0.1:'+app.server.address().port,post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,body:await r.json()};};
+ const {admin}=await (await fetch(base+'/api/host')).json();await post('/api/reset',{admin,mode:'solo',immersive:true});const {body:{token}}=await post('/api/join',{name:'Ludo',pin:'123456'});
+ const start=()=>post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});
+ // REC switched on, no segment uploaded yet: the training is refused all the same (no inference from uploads).
+ assert.equal((await post('/api/rec',{token,on:true})).status,200);
+ const a=await start();assert.equal(a.status,409);assert.match(a.body.error,/téléphone/);assert.equal(app.g.training,undefined);
+ // A consented segment recorded before the training, still queued on the phone (the PC did not answer yet).
+ let tt=0;const timers=[],ev={acceleration:{x:1,y:0,z:0},accelerationIncludingGravity:{x:0,y:9.8,z:0},rotationRate:{alpha:0,beta:50,gamma:0},interval:16};
+ let online=false,last=null;const r=createRecorder({send:async b=>{if(!online)throw Error('PC injoignable');const x=await post('/api/capture',{token,...b});if(x.status!==200)throw Error(x.body.error);return x.body;},render:s=>{last=s;},clock:()=>tt,later:f=>timers.push(f)});
+ r.start();for(let k=0;k<20;k++){tt+=16;r.motion(ev);r.orientation({alpha:1,beta:20,gamma:0});}r.stop();await new Promise(res=>setTimeout(res,0));assert.equal(last.queue,1);
+ assert.equal((await post('/api/rec',{token,on:false})).status,200);
+ assert.equal((await start()).status,200,'REC declared off → free training allowed');
+ const b=await post('/api/rec',{token,on:true});assert.equal(b.status,409,'REC refused during the training, with a visible reason');assert.match(b.body.error,/Retour/);
+ online=true;timers.shift()();await new Promise(res=>setTimeout(res,50));
+ assert.equal(last.queue,1,'segment refused during the training but KEPT on the phone');assert.match(last.error,/gardé sur le téléphone/);assert.equal(readdirSync(dir).length,0);
+ await post('/api/practice',{admin,action:'stop'});timers.shift()();await new Promise(res=>setTimeout(res,100));
+ assert.equal(last.queue,0);assert.equal(last.sent,1);assert.equal(readdirSync(dir).length,1,'consented segment written after the training');
+ // A REC that stopped beating (phone closed) expires: it never locks the training forever.
+ assert.equal((await post('/api/rec',{token,on:true})).status,200);assert.equal((await start()).status,409);
+ await new Promise(res=>setTimeout(res,350));assert.equal((await start()).status,200,'stale REC declaration expired');
 });
 test('engine practice: no coach serve, no coach return, no score; no ball launched without the ball option',()=>{
  const g=room();bodyPosition(g,0,1000,{depth:0});g.serve=1;g.training={kind:'forehand',ball:false,last:null};tick(g,.016,1010);assert.equal(g.phase,'ready','coach waits');
