@@ -24,10 +24,12 @@ export function bedDistance({x,y,n},r){return Math.hypot(ellipseGap(x,y),n)-r;}
 // shown as observed. A contact observed with a linked approach stays a contact even if tracking is lost later.
 // Returns {status:'contact'|'near'|'miss'|'unobservable', t, distance (m), at:{x,y,n}, face (+1/-1), observed
 // (fraction of 5 ms steps with a sample), hole (longest, ms), reasons}.
-export function sweepContact({from,to,sample,radius,step=STEP_MS}){
+// eventAt (optional): when the pass was closed (return, point). 0098-G / A4: if the ball was still getting closer to
+// the bed at the last observed step, the interval up to eventAt is UNKNOWN and a miss is not proven.
+export function sweepContact({from,to,sample,radius,step=STEP_MS,eventAt=null}){
  const out={status:'unobservable',from,to,observed:0,hole:0,reasons:[]};
  if(!fin(from)||!fin(to)||!(to>from)||!fin(radius)){out.reasons.push('passage de balle non délimité');return out;}
- let prev=null,seen=0,n=0,holeStart=null,best=null,uncertain=null;
+ let prev=null,last=null,seen=0,n=0,holeStart=null,best=null,uncertain=null;
  for(let t=from;t<=to+1e-9;t+=step){
   n++;const s=sample(t);
   if(!s){if(holeStart===null)holeStart=t;continue;}
@@ -44,7 +46,7 @@ export function sweepContact({from,to,sample,radius,step=STEP_MS}){
   if(!hit&&p.d<=0&&!(prev&&prev.d<=0))hit={t:p.t,at:{x:p.x,y:p.y,n:p.n},face:Math.sign(prev?.n??p.n)||1};
   if(hit){if(linked){Object.assign(out,{status:'contact',distance:0,...hit});break;}uncertain??=why;}
   if(!best||p.d<best.d)best={...p,unlinked:!linked&&!!prev};
-  prev=p;
+  prev=p;last=p;
  }
  if(holeStart!==null)out.hole=Math.max(out.hole,to-holeStart);
  out.observed=n?seen/n:0;
@@ -53,6 +55,8 @@ export function sweepContact({from,to,sample,radius,step=STEP_MS}){
  if(uncertain){out.reasons.push(uncertain);return out;}
  if(out.observed<MIN_OBSERVED){out.reasons.push('suivi trop incomplet ('+Math.round(out.observed*100)+' % du passage)');return out;}
  if(best.unlinked){out.reasons.push('approche la plus proche juste après une perte de suivi');return out;}
+ const tail=fin(eventAt)?Math.max(0,eventAt-last.t):0;out.tail=tail;
+ if(seen>1&&best.t===last.t&&(tail>step||holeStart!==null)){out.reasons.push('fin du passage non observée ('+Math.round(Math.max(tail,to-last.t))+' ms) : la balle se rapprochait encore du tamis');return out;}
  Object.assign(out,{status:best.d<=NEAR_M?'near':'miss',t:best.t,distance:best.d,at:{x:best.x,y:best.y,n:best.n}});
  return out;
 }
