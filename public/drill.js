@@ -56,7 +56,10 @@ export function trialOutcome({label,status,window,gestures=[],swings=[],unattrib
  out.predicted=main?main.predicted:'none';out.classification=main?main.predicted:'no_episode';out.duplicate=strokes.length>1;
  out.missedSwing=s.length===0;if(label==='serve')out.missedServe=!s.some(x=>x.reason==='serve');
  if((unattributed>0||unclassified>0)&&!g.length){out.validable=false;return out;}
- out.correct=out.predicted===label;out.jointCorrect=out.correct&&out.swingsAccepted>0;
+ // Joint verdict on the SAME episode (0085-G): the G1 request carried by the chosen gesture must be the
+ // one the engine accepted, with a serve for a serve trial. An unrelated accepted hit does not count.
+ const own=main?.requestId?s.filter(y=>y.requestId===main.requestId):[];
+ out.correct=out.predicted===label;out.jointCorrect=out.correct&&own.some(y=>y.reason===(label==='serve'?'serve':'return'));
  return out;
 }
 // Wilson 95 % interval for k successes out of n.

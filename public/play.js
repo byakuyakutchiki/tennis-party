@@ -57,7 +57,7 @@ function onSwing(w){
  drillAttach('swings',{t:w.detect??w.arrival,reason:w.reason,requestId:w.requestId,knownAt:w.arrival});
 }
 // Racket head on the court at server time t, from the camera wrist/elbow and the phone frame at that time.
-const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=racketFrame(rackets,t),axes=q?racketAxes(q.q,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm',...(q?{racketAgeMs:q.ageMs,racketTimed:q.timed}:{})};}};
+const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=racketFrame(rackets,t),axes=q?racketAxes(q.q,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm',...(q?{racketAgeMs:q.ageMs,racketTimed:q.timed,racketUncertainty:q.uncertainty}:{})};}};
 function processGestures(){
  const now=serverNow();
  while(pendingGestures.length){const e=pendingGestures[0];if(e.peak!==null&&now!==null&&now<e.peak+300)return;pendingGestures.shift();showStroke(e);}

@@ -126,6 +126,18 @@ test('report: programme of 40 — planned, attempts, replays and missing complet
  assert.equal(r.programme.forehand.expected,10);assert.equal(r.programme.forehand.attempts,2);assert.equal(r.programme.forehand.complete,1);assert.equal(r.programme.forehand.missingComplete,9);
  assert.equal(r.programme.smash.attempts,0);assert.equal(r.programme.smash.missingComplete,5);assert.equal(r.programme.total.expected,40);
 });
+test('0085-G: the joint verdict uses the G1 request of the chosen gesture; a serve needs reason=serve',()=>{
+ const a=trialOutcome({label:'forehand',status:'complete',window:W,gestures:[G(14000,'forehand',{requestId:'A'})],swings:[{t:13900,reason:'too_far',requestId:'A'},{t:14400,reason:'return',requestId:'B'}]});
+ assert.equal(a.correct,true);assert.equal(a.jointCorrect,false,'its own hit was refused');assert.equal(a.swingsAccepted,1,'the other hit stays a separate G1 fact');
+ const s=trialOutcome({label:'serve',status:'complete',window:W,gestures:[G(14000,'serve',{requestId:'A'})],swings:[{t:13990,reason:'return',requestId:'A'}]});
+ assert.equal(s.correct,true);assert.equal(s.missedServe,true);assert.equal(s.jointCorrect,false);
+ const ok=trialOutcome({label:'serve',status:'complete',window:W,gestures:[G(14000,'serve',{requestId:'A'})],swings:[{t:13990,reason:'serve',requestId:'A'}]});assert.equal(ok.jointCorrect,true);
+});
+test('0085-G: the phone orientation uncertainty is shown apart from the gesture clock',()=>{
+ const hand={at:()=>({value:[0,1,0],gap:5,source:'phone',racketAgeMs:10,racketTimed:true,racketUncertainty:80})},ball={at:()=>({value:[0,1,0],gap:0})};
+ const c=contactEstimate({t:1000,uncertainty:5,hand,ball});assert.equal(c.racketUncertainty,80);
+ const t=contactText(c);assert.match(t,/horloge ±5 ms/);assert.match(t,/horloge téléphone ±80 ms/);
+});
 test('server: gestures get an id; the classification traces gesture id and trial id',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'tp142-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());

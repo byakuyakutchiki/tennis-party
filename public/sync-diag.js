@@ -66,7 +66,7 @@ export function contactEstimate({t,uncertainty=null,hand,ball,compact=true,maxGa
  const head=h.value,ball3=b.value,d=[ball3[0]-head[0],ball3[1]-head[1],ball3[2]-head[2]];
  // Depth is the ball vs the VIRTUAL racket; in compact mode the player's own depth is fixed, not measured.
  Object.assign(out,{status:'estimated',lateral:d[0],height:d[1],depth:d[2],distance:Math.hypot(...d),gapMs:Math.max(h.gap,b.gap),depthMeasured:!compact,racket:h.source??null,
-  ...(h.racketAgeMs!=null?{racketAgeMs:h.racketAgeMs,racketTimed:h.racketTimed}:{})});
+  ...(h.racketAgeMs!=null?{racketAgeMs:h.racketAgeMs,racketTimed:h.racketTimed,racketUncertainty:fin(h.racketUncertainty)?h.racketUncertainty:null}:{})});
  if(h.racketTimed===false)out.reasons.push('orientation datée à son arrivée au serveur, pas à sa mesure');
  if(compact)out.reasons.push('profondeur du joueur fixe : avant/arrière relatif à ta position virtuelle');
  if(fin(uncertainty)&&uncertainty>25)out.reasons.push('horloge incertaine ±'+Math.round(uncertainty)+' ms');
@@ -76,7 +76,7 @@ export function contactEstimate({t,uncertainty=null,hand,ball,compact=true,maxGa
 // The clock uncertainty and the racket source are always shown, never hidden behind a number.
 const RACKET={phone:'raquette orientée par le téléphone',forearm:'raquette dans l’axe de l’avant-bras (orientation du téléphone absente ou trop ancienne)'};
 export function contactText(c,side=1,compact=true){
- const tail=c=>(fin(c?.uncertainty)?' · horloge ±'+Math.round(c.uncertainty)+' ms':'')+(c?.racket&&RACKET[c.racket]?' · '+RACKET[c.racket]+(c.racket==='phone'&&fin(c.racketAgeMs)?' (mesure à '+Math.round(c.racketAgeMs)+' ms'+(c.racketTimed===false?', non datée':'')+')':''):'');
+ const tail=c=>(fin(c?.uncertainty)?' · horloge ±'+Math.round(c.uncertainty)+' ms':'')+(c?.racket&&RACKET[c.racket]?' · '+RACKET[c.racket]+(c.racket==='phone'&&fin(c.racketAgeMs)?' (mesure à '+Math.round(c.racketAgeMs)+' ms'+(c.racketTimed===false?', non datée':fin(c.racketUncertainty)?', horloge téléphone ±'+Math.round(c.racketUncertainty)+' ms':'')+')':''):'');
  if(!c||c.status!=='estimated')return 'Contact non observable'+(c?.reasons?.[0]?' — '+c.reasons[0]:'')+tail(c);
  const cm=v=>Math.round(Math.abs(v)*100),lat=c.lateral*side,ahead=-c.depth*side;
  // Far ball: the gesture was not at contact time; report that rather than a meaningless offset.
