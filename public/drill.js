@@ -59,6 +59,7 @@ export function trialOutcome({label,status,window,gestures=[],swings=[],unattrib
  // Joint verdict on the SAME episode (0085-G): the G1 request carried by the chosen gesture must be the
  // one the engine accepted, with a serve for a serve trial. An unrelated accepted hit does not count.
  const own=main?.requestId?s.filter(y=>y.requestId===main.requestId):[];
+ out.ownReason=own.find(y=>ACCEPTED.includes(y.reason))?.reason??own[0]?.reason??null;
  out.correct=out.predicted===label;out.jointCorrect=out.correct&&own.some(y=>y.reason===(label==='serve'?'serve':'return'));
  return out;
 }

@@ -1,0 +1,88 @@
+// P1.5 (0087-G) — SYNTHETIC tests of the solo gesture training: verdicts, sequence, engine practice mode.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,sep} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {createTraining,judge,trainingChecks,diagnoseNone,REST_MS,ANSWER_MS,BALL_ANSWER_MS,SWING_WAIT_MS,FEEDBACK_MS} from '../public/training.js';
+import {newGame,reset,setPlacement,bodyPosition,swingResult,tick} from '../engine.mjs';
+import {LOB_Z,roomLine} from '../public/room-rules.js';
+import {strikeWindow} from '../public/strike-window.js';
+import {createApp} from '../server.mjs';
+const G=(label,peak,extra={})=>({label,peak,reasons:['raison test'],...extra});
+test('judge: right, wrong, undetermined, too small, none — each with an explanation',()=>{
+ assert.deepEqual([judge('forehand',false,{gesture:G('forehand',1)}).success,judge('forehand',false,{gesture:G('forehand',1)}).title],[true,'✓ COUP DROIT RÉUSSI']);
+ const w=judge('forehand',false,{gesture:G('backhand',1)});assert.equal(w.success,false);assert.equal(w.title,'✗ LU : REVERS');assert.match(w.help,/côté revers/);
+ assert.equal(judge('backhand',false,{gesture:G('unknown',1)}).title,'? GESTE INDÉTERMINÉ');assert.match(judge('backhand',false,{gesture:G('no_stroke',1)}).help,/plus ample/);
+ const n=judge('forehand',false,{diag:'téléphone non connecté — scanne le QR code'});assert.equal(n.title,'AUCUN GESTE DÉTECTÉ');assert.match(n.help,/QR/);
+ const o=judge('smash',false,{gesture:G('serve',1)});assert.equal(o.success,true,'without a ball serve/smash are one raised-arm gesture');assert.match(o.help,/se décide par le jeu/);
+});
+test('judge with a ball: recognised gesture and returned ball are two lines; a refusal says what to change',()=>{
+ const ok=judge('forehand',true,{gesture:G('forehand',1),swing:{reason:'return'}});assert.equal(ok.success,true);assert.equal(ok.ballLine,'✓ BALLE RENVOYÉE');
+ const far=judge('forehand',true,{gesture:G('forehand',1),swing:{reason:'too_far'}});assert.equal(far.success,false);assert.equal(far.title,'✓ COUP DROIT RECONNU');assert.equal(far.ballLine,'✗ BALLE NON RENVOYÉE');assert.match(far.help,/plus tôt ou plus tard/);
+ assert.equal(judge('forehand',true,{gesture:G('forehand',1)}).success,false,'no G1 hit for this gesture');
+ assert.equal(judge('serve',true,{gesture:G('serve',1),swing:{reason:'return'}}).success,false);assert.equal(judge('serve',true,{gesture:G('serve',1),swing:{reason:'serve'}}).success,true);
+ assert.equal(judge('smash',true,{gesture:G('serve',1),swing:{reason:'return'}}).success,false,'with a ball the game context must say smash');
+});
+test('sequence: rest, cue, only the first gesture after the cue counts, verdict, 1/5 → 5/5',()=>{
+ const t=createTraining({kind:'forehand'});let now=0;
+ assert.equal(t.tick(now,{quietSince:0}),null,'no cue before a rest');
+ assert.equal(t.stroke(G('forehand',500)),false,'gesture before the cue: ignored, never credited');
+ now=REST_MS;assert.equal(t.tick(now,{quietSince:0}),'cue');
+ assert.equal(t.stroke(G('forehand',now-10)),false,'an old event is not reused');
+ assert.equal(t.stroke(G('forehand',now+400,{at:now+700})),true);assert.equal(t.stroke(G('backhand',now+900)),false,'a duplicate does not change the verdict');
+ assert.equal(t.tick(now+700,{quietSince:now+700}),'verdict');assert.equal(t.state.successes,1);assert.equal(t.state.ignored,3);
+ assert.equal(t.tick(now+700+FEEDBACK_MS,{quietSince:now+700}),'rest');
+ const r0=now+700+FEEDBACK_MS;assert.equal(t.tick(r0+REST_MS-1,{quietSince:0}),null,'rest shown at least REST_MS even when already quiet');assert.equal(t.tick(r0+REST_MS,{quietSince:0}),'cue');t.stroke(G('forehand',r0+REST_MS+300,{at:r0+REST_MS+600}));t.tick(r0+REST_MS+600,{});t.tick(r0+REST_MS+600+FEEDBACK_MS,{});now=r0+REST_MS+600+FEEDBACK_MS;
+ for(let k=3;k<=5;k++){now+=10000;assert.equal(t.tick(now,{quietSince:now-REST_MS}),'cue');t.stroke(G('forehand',now+300,{at:now+600}));t.tick(now+600,{});t.tick(now+600+FEEDBACK_MS,{});}
+ assert.equal(t.state.successes,5);assert.equal(t.state.phase,'done');
+ t.restart();assert.deepEqual([t.state.phase,t.state.successes,t.state.attempts],['rest',0,0]);
+});
+test('sequence: a wrong gesture is not credited; no gesture gives the diagnosis; a busy player gets no cue',()=>{
+ const t=createTraining({kind:'backhand'});t.tick(0,{quietSince:0});t.tick(REST_MS,{quietSince:0});t.stroke(G('forehand',REST_MS+300,{at:REST_MS+600}));t.tick(REST_MS+600,{});
+ assert.equal(t.state.verdict.result,'wrong');assert.equal(t.state.successes,0);assert.equal(t.state.attempts,1);
+ t.tick(REST_MS+600+FEEDBACK_MS,{});const c=20000;assert.equal(t.tick(c,{quietSince:c-200}),null,'still moving: wait for the rest');
+ t.tick(c+REST_MS,{quietSince:c-200});assert.equal(t.tick(c+REST_MS+ANSWER_MS,{diag:'aucun geste assez rapide'}),'verdict');assert.equal(t.state.verdict.title,'AUCUN GESTE DÉTECTÉ');assert.match(t.state.verdict.help,/assez rapide/);
+});
+test('sequence with a ball: waits for the game, links the G1 hit that arrived BEFORE the classification',()=>{
+ const t=createTraining({kind:'forehand',ball:true});t.tick(0,{quietSince:0,ready:false});assert.equal(t.tick(5000,{quietSince:0,ready:false}),null,'ball still in play: no cue');
+ assert.equal(t.tick(5000,{quietSince:0,ready:true}),'cue');
+ t.swing({requestId:'r2',reason:'return'});t.swing({requestId:'r1',reason:'return'});t.stroke(G('forehand',6500,{requestId:'r1',at:6800}));
+ assert.equal(t.tick(6800,{}),'verdict');assert.equal(t.state.verdict.success,true);assert.equal(t.state.history[0].swing,'return');
+ const u=createTraining({kind:'forehand',ball:true});u.tick(0,{quietSince:0});u.tick(0+REST_MS,{quietSince:0});u.stroke(G('forehand',REST_MS+1500,{requestId:'x',at:REST_MS+1800}));
+ assert.equal(u.tick(REST_MS+1800,{}),null,'waits for its hit');assert.equal(u.tick(REST_MS+1800+SWING_WAIT_MS,{}),'verdict');assert.equal(u.state.verdict.ballLine,'✗ BALLE NON RENVOYÉE');
+ const v=createTraining({kind:'smash',ball:true});v.tick(0,{quietSince:0});v.tick(REST_MS,{quietSince:0});assert.equal(v.tick(REST_MS+BALL_ANSWER_MS,{diag:'x'}),'verdict');
+});
+test('preflight: each failing link names its action; diagnosis takes the first broken link',()=>{
+ const ok={room:true,phone:true,sensorsAgeMs:50,centred:true,body:true};assert.ok(trainingChecks(ok).every(c=>c.ok));
+ const c=trainingChecks({...ok,sensorsAgeMs:5000});assert.match(c.find(x=>!x.ok).action,/Activer ma raquette/);
+ assert.match(diagnoseNone({checks:trainingChecks({...ok,phone:false,body:false})}),/^téléphone non connecté — scanne/);
+ assert.match(diagnoseNone({checks:trainingChecks(ok),swings:1}),/frappe reçue mais geste non mesuré/);
+});
+function room(){const g=newGame();g.mode='solo';g.players=['Ludo','IA'];g.aiSlot=1;setPlacement(g,'room');reset(g);return g;}
+test('engine practice: no coach serve, no coach return, no score; no ball launched without the ball option',()=>{
+ const g=room();bodyPosition(g,0,1000,{depth:0});g.serve=1;g.training={kind:'forehand',ball:false,last:null};tick(g,.016,1010);assert.equal(g.phase,'ready','coach waits');
+ assert.equal(swingResult(g,0,1020).reason,'practice_no_ball');assert.equal(g.phase,'ready');
+ g.training.ball=true;g.serve=0;assert.equal(swingResult(g,0,1300).reason,'serve');const before=[...g.score];
+ for(let t=1310;t<9000&&g.phase==='playing';t+=16){bodyPosition(g,0,t,{depth:0});tick(g,.016,t);}
+ assert.equal(g.phase,'ready');assert.deepEqual(g.score,before,'training points never change the score');assert.notEqual(g.training.last,null);
+ reset(g);assert.equal(g.training,undefined,'a new game ends the training');
+ const m=room();bodyPosition(m,0,1000,{depth:0});tick(m,.016,1010);if(m.serve===1)assert.equal(m.phase,'playing','normal match unchanged: the coach serves');
+});
+test('engine practice: the smash lob reaches the player line descending at hitting height',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tp15-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const base='http://127.0.0.1:'+app.server.address().port,post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,body:await r.json()};};
+ const {admin}=await (await fetch(base+'/api/host')).json();await post('/api/reset',{admin,mode:'solo',immersive:true});await post('/api/join',{name:'Ludo',pin:'123456'});
+ assert.equal((await post('/api/practice',{action:'start',kind:'smash',ball:true})).status,403,'host PC only');
+ assert.equal((await post('/api/practice',{admin,action:'start',kind:'lob',ball:true})).status,400);
+ assert.equal((await post('/api/practice',{admin,action:'start',kind:'smash',ball:true})).status,200);
+ assert.equal((await post('/api/practice',{admin,action:'feed',aim:0})).status,409,'body not tracked: explained refusal');
+ await post('/api/body',{admin,position:0,depth:0,hand:'right',at:1});
+ assert.equal((await post('/api/practice',{admin,action:'feed',aim:0})).status,200);const g=app.g;assert.equal(g.phase,'playing');
+ const line=roomLine(g,0);let best=null;
+ for(let k=0;k<400&&g.phase==='playing';k++){const b=g.ball,x0=b.x;g.body.at=performance.now();tick(g,1/120,performance.now());if(x0>line&&g.ball.x<=line){best={z:g.ball.z,vz:g.ball.vz,w:strikeWindow(g,0)};break;}}
+ assert.ok(best,'reached the player line');assert.ok(Math.abs(best.z-LOB_Z)<6&&best.vz<0,JSON.stringify(best));assert.equal(best.w.inHeight,true);
+ assert.equal((await post('/api/practice',{admin,action:'stop'})).status,200);assert.equal(app.g.training,undefined);
+});
