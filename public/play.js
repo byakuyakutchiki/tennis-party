@@ -10,9 +10,9 @@ import {strikeWindow} from './strike-window.js';
 import {placeRoom,roomLine} from './room-rules.js';
 import {compactAthleteWorld,athleteWorld,racketGeometry} from './athlete3d.js';
 import {racketAxes} from './pose.js';
-import {createHistory,toServer,contactEstimate,contactText,trackRacket} from './sync-diag.js';
+import {createHistory,toServer,contactEstimate,contactText,trackRacket,racketFrame} from './sync-diag.js';
 import {classifyStroke,STROKE_NAMES} from './stroke-classifier.js';
-import {PILOT,DRILL_CUES,FED,drillWindow,drillPhase,feedAt,trialOutcome,summarizeDrill} from './drill.js';
+import {PILOT,DRILL_CUES,FED,STROKE_LABELS,drillWindow,drillPhase,feedAt,trialOutcome,summarizeDrill} from './drill.js';
 import {createBodyRecorder} from './body-rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),overlay=$('joints'),overlayCtx=overlay.getContext('2d'),captureCanvas=document.createElement('canvas'),tracker=createRoomTracker(),compactTracker=createCompactTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
@@ -35,7 +35,8 @@ fetch('/api/host').then(r=>{if(!r.ok)throw Error('Ouvre la page sur le PC hôte'
 const events=new EventSource('/api/events');events.onmessage=e=>{state=JSON.parse(e.data);connected=true;onState(state);text('status','Serveur connecté');text('p0',state.players[0]??'Joueur 1');text('p1',state.players[1]??'Joueur 2');text('score',state.score.join(' : '));const name=room()?state.players[human()]:state.players.find((p,i)=>p&&i!==state.aiSlot);text('phone',name?'Connecté : '+name:'En attente du téléphone');$('qr').hidden=!!name;controls();};events.onerror=()=>{connected=false;text('status','Serveur déconnecté');controls();};
 function drawQr(value){if(typeof qrcode!=='function')return;const q=qrcode(0,'M');q.addData(value);q.make();const n=q.getModuleCount(),k=$('qr'),cell=5,c=k.getContext('2d');k.width=k.height=(n+8)*cell;c.fillStyle='#fff';c.fillRect(0,0,k.width,k.height);c.fillStyle='#000';for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))c.fillRect((j+4)*cell,(i+4)*cell,cell,cell);}
 $('solo').onclick=async()=>{try{await post('/api/reset',{mode:'solo',immersive:true});serverLost=true;notice('Solo 3D sélectionné. Connecte le téléphone, active la caméra et calibre ta zone de jeu.');}catch(e){notice(e.message);}};
-$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(e=>notice(e.message));
+// Game view: only the court goes full screen (score, cue, stroke, tracking bar); settings stay outside. Échap pour revenir.
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.querySelector('.arena').requestFullscreen().catch(e=>notice(e.message));
 $('feed').onclick=()=>post('/api/room-feed').catch(e=>notice(e.message));
 // P1.4: server-clock samples of ball, racket frame and game context; new timed swings and gestures.
 const racketGrip={grip:null};
@@ -56,7 +57,7 @@ function onSwing(w){
  drillAttach('swings',{t:w.detect??w.arrival,reason:w.reason,requestId:w.requestId,knownAt:w.arrival});
 }
 // Racket head on the court at server time t, from the camera wrist/elbow and the phone frame at that time.
-const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=rackets.at(t,{maxGap:150,interpolate:false}),axes=q?racketAxes(q.value,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm'};}};
+const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=racketFrame(rackets,t),axes=q?racketAxes(q.q,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm',...(q?{racketAgeMs:q.ageMs,racketTimed:q.timed}:{})};}};
 function processGestures(){
  const now=serverNow();
  while(pendingGestures.length){const e=pendingGestures[0];if(e.peak!==null&&now!==null&&now<e.peak+300)return;pendingGestures.shift();showStroke(e);}
@@ -96,9 +97,16 @@ function drillUnattributed(arrival){const c=drill?.current;if(c?.window&&arrival
 // closedAt = server time of the trial result: events known after it are late (same rule as pilot-report.mjs).
 function closeTrial(c,status,reason,closedAt=null){
  c.status=status;c.reason=reason??null;c.done=true;c.outcome=trialOutcome({...c,closedAt});drill.results.push(c);drill.current=null;drill.index++;rec.cut();
- drillFlash={at:performance.now(),ok:c.outcome.correct,text:status!=='complete'?'ESSAI '+(status==='cancelled'?'ANNULÉ':'INCOMPLET'):c.outcome.validable===false?'? NON VÉRIFIABLE (HORLOGE DU TÉLÉPHONE)':c.outcome.correct?'✓ '+(c.label==='noise'?'AUCUNE FRAPPE':DRILL_CUES[c.label]):'✗ '+(c.label==='noise'?(c.outcome.falseTriggers?'FRAPPE DÉCLENCHÉE':'GESTE LU : '+STROKE_NAMES[c.outcome.predicted]?.toUpperCase()):c.outcome.predicted==='none'?'AUCUN GESTE MESURÉ':'LU : '+(STROKE_NAMES[c.outcome.predicted]??c.outcome.predicted).toUpperCase())};
+ drillFlash={at:performance.now(),ok:status==='complete'&&(c.label==='noise'?c.outcome.noTrigger:c.outcome.correct),text:drillVerdict(c,status)};
  if(reason==='Pré-vol expiré'){drill.stop=true;drill.status='Pré-vol expiré : vérifie que l’enregistrement du téléphone est actif.';}
  else if(status!=='complete'&&drill.retries<10&&!drill.stop){drill.program.push(c.label);drill.retries++;}
+}
+// TV verdict: the recognised gesture AND, separately, what the game did with it (0079-G).
+function drillVerdict(c,status){
+ const o=c.outcome;if(status!=='complete')return 'ESSAI '+(status==='cancelled'?'ANNULÉ':'INCOMPLET');if(o.validable===false)return '? NON VÉRIFIABLE (HORLOGE DU TÉLÉPHONE)';
+ const read=o.predicted==='none'?'AUCUN GESTE MESURÉ':'LU : '+(STROKE_NAMES[o.predicted]??o.predicted).toUpperCase();
+ if(c.label==='noise')return (o.noTrigger?'✓ AUCUNE FRAPPE':'✗ FRAPPE DÉCLENCHÉE')+(o.classification==='unknown'||STROKE_LABELS.includes(o.classification)?' · '+read:'');
+ return (o.correct?'✓ '+DRILL_CUES[c.label]:'✗ '+read)+' · '+(o.swingsAccepted?'balle frappée':o.swings?'frappe refusée ('+(reasonText[Object.keys(o.swingsRefused)[0]]??Object.keys(o.swingsRefused)[0])+')':'aucune frappe');
 }
 async function drillStep(){
  if(!drill||drill.busy||drill.finished)return;drill.busy=true;
@@ -131,7 +139,8 @@ function drillView(){
  if(!drill){text('drillStatus','Séance guidée : 40 essais sur le court (coups droits, revers, services, smashs, déplacements sans frappe). Démarre l’enregistrement du PC et celui du téléphone d’abord.');text('drillSummary','');return;}
  const c=drill.current,v=drill.view,s=summarizeDrill(drill.results.map(r=>r.outcome));
  text('drillStatus',(drill.finished?'Séance terminée':'Essai '+Math.min(drill.index+1,drill.program.length)+'/'+drill.program.length+(c?' · '+DRILL_CUES[c.label]+' · '+(c.window?drillPhase(c.window,serverNow())??'départ':'vérification des 3 sources')+(c.status==='preflight'&&v?.counts?' (téléphone '+v.counts.motion+'/'+v.counts.orientation+' · corps '+v.counts.body+' · jeu '+v.counts.game+')':''):''))+(c?.feedError?' · balle non présentée : '+c.feedError:'')+(drill.status?' · '+drill.status:''));
- text('drillSummary',Object.entries(s.per).map(([l,p])=>DRILL_CUES[l].toLowerCase()+' '+p.correct+'/'+p.n+(p.notComplete?' (+'+p.notComplete+' non complets)':'')+(p.unverifiable?' (+'+p.unverifiable+' sans horloge)':'')).join(' · ')+(s.complete?' · inversions CD↔RV '+s.swaps+' · frappes fantômes '+s.falseTriggers+(s.noTrigger.n?' (non-frappes sans frappe déclenchée '+s.noTrigger.ok+'/'+s.noTrigger.n+')':'')+' · frappes non déclenchées '+s.missedSwings+' · services manqués '+s.missedServes+' · doublons '+s.duplicates:'')+(drill.outside?' · hors essai '+drill.outside:'')+(late=>late?' · tardifs '+late:'')(drill.results.reduce((a,r)=>a+r.late+(r.outcome?.late??0),0)));
+ // "lu" = gesture recognised; "joué" = recognised AND the game agreed (ball hit, or no hit for a non-stroke).
+ text('drillSummary',Object.entries(s.per).map(([l,p])=>DRILL_CUES[l].toLowerCase()+' '+p.correct+'/'+p.n+' lus, '+p.joint+' joués'+(p.notComplete?' (+'+p.notComplete+' non complets)':'')+(p.unverifiable?' (+'+p.unverifiable+' sans horloge)':'')).join(' · ')+(s.complete?' · inversions CD↔RV '+s.swaps+' · frappes fantômes '+s.falseTriggers+(s.noTrigger.n?' (non-frappes sans frappe déclenchée '+s.noTrigger.ok+'/'+s.noTrigger.n+')':'')+' · frappes non déclenchées '+s.missedSwings+' · services manqués '+s.missedServes+' · doublons '+s.duplicates:'')+(drill.outside?' · hors essai '+drill.outside:'')+(late=>late?' · tardifs '+late:'')(drill.results.reduce((a,r)=>a+r.late+(r.outcome?.late??0),0)));
  $('drill').textContent=drill.finished?'Nouvelle séance guidée':'Séance en cours…';
 }
 $('drill').onclick=()=>{if(drill&&!drill.finished)return;drill={program:[...PILOT],index:0,results:[],current:null,outside:0,retries:0,stop:false,finished:false,busy:false,status:null,view:null};drillView();};
@@ -233,7 +242,8 @@ async function stopRecording(){if(!recording)return;recording=false;rec.stop();r
 $('record').onclick=async()=>{if(recording){await stopRecording();return;}recordBusy=true;controls();try{const sync=await clock.sync();if(!sync||sync.rtt>150||!active||!room())throw Error('Synchronisation ou suivi indisponible');await post('/api/trace',{on:true});if(!active){await post('/api/trace',{on:false});return;}recording=true;rec.start();beat=performance.now();lastSync=beat;$('record').textContent='Arrêter l’enregistrement';notice('Articulations et jeu enregistrés sur le PC. Active aussi l’enregistrement du téléphone pour les trois sources.');}catch(e){notice(e.message);}finally{recordBusy=false;controls();}};
 let lastUi=0,lastVisual=0,visualFps=0;
 // Phone racket frame if fresh (server clock), else null: the forearm racket is then drawn and named.
-function racketNow(){const now=serverNow(),q=rackets.last();return now!==null&&q?.value&&now-q.t<400?racketAxes(q.value,side()):null;}
+// Same freshness rule as the contact diagnostic (racketFrame): never an older orientation on screen.
+function racketNow(){const now=serverNow(),q=now===null?null:racketFrame(rackets,now);return q?racketAxes(q.q,side()):null;}
 function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  if(c){const n=Math.ceil(Math.max(0,(c.compact?3000:5000)-(t-c.start))/1000),list=c.compact?compactSteps:steps;cue=list[c.step]+' · '+(n||c.reason);camera('Repère '+(c.step+1)+'/'+list.length+' — '+list[c.step].toLowerCase()+' · '+(n?'attente':c.reason.toLowerCase()));}
  else if(drill?.current){const d=drill.current,p=d.window?drillPhase(d.window,serverNow()):null,name=DRILL_CUES[d.label];

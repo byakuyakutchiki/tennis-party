@@ -28,7 +28,9 @@ export const ACCEPTED=['serve','return'];
 // unclassified: dated gestures of the window that never got a classification (report only; the TV
 // classifies every gesture it shows). They block a classification verdict, never a server fact.
 export function trialOutcome({label,status,window,gestures=[],swings=[],unattributed=0,unclassified=0,closedAt=null}){
- const out={label,status,predicted:'none',correct:false,validable:true,noTrigger:false,gestures:0,strokeGestures:0,swings:0,swingRequests:0,swingsAccepted:0,swingsRefused:{},duplicate:false,falseTriggers:0,missedSwing:false,missedServe:false,clockMissing:unattributed>0,late:0};
+ // correct = CLASSIFICATION verdict, independent of G1; jointCorrect = classification AND game effect
+ // (stroke: a G1 hit accepted by the engine; non-stroke: no G1 hit at all). 0079-G: never mix the two.
+ const out={label,status,predicted:'none',classification:'no_episode',correct:false,jointCorrect:false,validable:true,noTrigger:false,gestures:0,strokeGestures:0,swings:0,swingRequests:0,swingsAccepted:0,swingsRefused:{},duplicate:false,falseTriggers:0,missedSwing:false,missedServe:false,clockMissing:unattributed>0,late:0};
  if(!window)return out;
  const late=x=>fin(closedAt)&&fin(x.knownAt)&&x.knownAt>closedAt;
  const gIn=gestures.filter(x=>inside(x.peak,window.gesture)),sIn=swings.filter(x=>inside(x.t,window.gesture)),g=gIn.filter(x=>!late(x)),s=sIn.filter(x=>!late(x));
@@ -39,18 +41,22 @@ export function trialOutcome({label,status,window,gestures=[],swings=[],unattrib
  const strokes=g.filter(x=>STROKE_LABELS.includes(x.predicted));out.strokeGestures=strokes.length;
  // A gesture without a phone clock cannot be placed in time: the trial cannot be scored either way.
  // Non-stroke: "no G1 hit" (server fact, game side) and "classified as no stroke" are two metrics.
+ // Non-stroke classification: a stroke wins, then 'unknown' (« geste indéterminé », never credited), then an
+ // explicit 'no_stroke'; no classified gesture at all is 'no_episode' (nothing to recognise), reported apart.
  if(label==='noise'){
-  out.falseTriggers=s.length;out.noTrigger=s.length===0;out.predicted=strokes.length?strokes[0].predicted:g.length?'no_stroke':'none';
-  if((unattributed>0||unclassified>0)&&!s.length&&!strokes.length){out.validable=false;return out;}
-  out.correct=s.length===0&&strokes.length===0;
+  out.falseTriggers=s.length;out.noTrigger=s.length===0;
+  out.classification=strokes.length?strokes[0].predicted:g.some(x=>x.predicted==='unknown')?'unknown':g.length?'no_stroke':'no_episode';
+  out.predicted=out.classification==='no_episode'?'none':out.classification;
+  if((unattributed>0||unclassified>0)&&!strokes.length&&out.classification!=='unknown'){out.validable=false;return out;}
+  out.correct=['no_stroke','no_episode'].includes(out.classification);out.jointCorrect=out.correct&&out.noTrigger;
   return out;
  }
  // Main gesture: the one that carried a G1 hit, else the largest rotation in the window.
  const linked=g.find(x=>x.requestId&&s.some(y=>y.requestId===x.requestId)),main=linked??[...g].sort((a,b)=>(b.rotation??0)-(a.rotation??0))[0];
- out.predicted=main?main.predicted:'none';out.duplicate=strokes.length>1;
+ out.predicted=main?main.predicted:'none';out.classification=main?main.predicted:'no_episode';out.duplicate=strokes.length>1;
  out.missedSwing=s.length===0;if(label==='serve')out.missedServe=!s.some(x=>x.reason==='serve');
  if((unattributed>0||unclassified>0)&&!g.length){out.validable=false;return out;}
- out.correct=out.predicted===label;
+ out.correct=out.predicted===label;out.jointCorrect=out.correct&&out.swingsAccepted>0;
  return out;
 }
 // Wilson 95 % interval for k successes out of n.
@@ -60,7 +66,7 @@ export function summarizeDrill(results){
  // Server facts (G1 requests, phantom hits, missed serves) need no phone clock: counted on every complete trial.
  const done=results.filter(r=>r.status==='complete'),complete=results.filter(r=>r.status==='complete'&&r.validable!==false),labels=[...new Set(results.map(r=>r.label))],matrix={},per={};
  for(const r of complete){matrix[r.label]??={};matrix[r.label][r.predicted]=(matrix[r.label][r.predicted]??0)+1;}
- for(const l of labels){const rs=complete.filter(r=>r.label===l),k=rs.filter(r=>r.correct).length;per[l]={n:rs.length,correct:k,rate:rs.length?k/rs.length:null,ci:wilson(k,rs.length),planned:results.filter(r=>r.label===l).length,rateOfPlanned:results.filter(r=>r.label===l).length?k/results.filter(r=>r.label===l).length:null,
+ for(const l of labels){const rs=complete.filter(r=>r.label===l),k=rs.filter(r=>r.correct).length;per[l]={n:rs.length,correct:k,joint:rs.filter(r=>r.jointCorrect).length,rate:rs.length?k/rs.length:null,ci:wilson(k,rs.length),planned:results.filter(r=>r.label===l).length,rateOfPlanned:results.filter(r=>r.label===l).length?k/results.filter(r=>r.label===l).length:null,
   notComplete:results.filter(r=>r.label===l&&r.status!=='complete').length,unverifiable:results.filter(r=>r.label===l&&r.status==='complete'&&r.validable===false).length};}
  const predictedAs=l=>complete.filter(r=>r.predicted===l&&STROKE_LABELS.includes(l)),precision={};
  for(const l of STROKE_LABELS){const p=predictedAs(l);if(p.length)precision[l]={n:p.length,correct:p.filter(r=>r.label===l).length};}
@@ -69,6 +75,7 @@ export function summarizeDrill(results){
   falseTriggers:done.filter(r=>r.label==='noise').reduce((s,r)=>s+r.falseTriggers,0),
   // Game side of the non-stroke trials, scored on every complete one (no phone clock needed).
   noTrigger:{n:done.filter(r=>r.label==='noise').length,ok:done.filter(r=>r.label==='noise'&&r.noTrigger).length},
+  noiseClasses:complete.filter(r=>r.label==='noise').reduce((o,r)=>{const k=STROKE_LABELS.includes(r.classification)?'stroke':r.classification;o[k]=(o[k]??0)+1;return o;},{}),
   missedServes:done.filter(r=>r.label==='serve'&&r.missedServe).length,missedSwings:done.filter(r=>r.label!=='noise'&&r.missedSwing).length,
   duplicates:complete.filter(r=>r.duplicate).length,clockMissing:results.filter(r=>r.clockMissing).length,unverifiable:results.filter(r=>r.status==='complete'&&r.validable===false).length,late:results.reduce((s,r)=>s+(r.late??0),0),
   swingRequests:done.reduce((s,r)=>s+(r.swingRequests??0),0),swingsAccepted:done.reduce((s,r)=>s+(r.swingsAccepted??0),0),

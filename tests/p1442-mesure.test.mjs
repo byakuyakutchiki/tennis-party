@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {DRILL_PHASES,drillWindow,trialOutcome,summarizeDrill} from '../public/drill.js';
-import {createHistory,contactEstimate,contactText,trackRacket} from '../public/sync-diag.js';
+import {createHistory,contactEstimate,contactText,trackRacket,racketFrame,RACKET_FRESH_MS} from '../public/sync-diag.js';
 import {createRecorder} from '../public/rec.js';
 import {validate} from '../public/capture.js';
 import {pilotReport,clockShifts} from '../scripts/audit/pilot-report.mjs';
@@ -28,7 +28,8 @@ test('0075-G §1: a non-stroke trial with an undated gesture only is not credite
  assert.equal(r.clockMissing,true);assert.equal(r.validable,false);assert.equal(r.correct,false);
  const s=summarizeDrill([r]);assert.equal(s.per.noise.n,0,'kept out of the score');assert.equal(s.per.noise.unverifiable,1);assert.equal(s.unverifiable,1);
  // A phantom hit is a server fact: it still counts even without the phone clock.
- const f=trialOutcome({label:'noise',status:'complete',window:W,unattributed:1,swings:[{t:14000,reason:'serve'}]});assert.equal(f.validable,true);assert.equal(f.correct,false);assert.equal(f.falseTriggers,1);
+ const f=trialOutcome({label:'noise',status:'complete',window:W,unattributed:1,swings:[{t:14000,reason:'serve'}]});assert.equal(f.validable,false,'classification not judgeable');assert.equal(f.noTrigger,false);assert.equal(f.falseTriggers,1);
+ assert.equal(summarizeDrill([f]).falseTriggers,1,'the phantom hit is still counted');
 });
 const phaseMs=Object.fromEntries(DRILL_PHASES);
 test('0075-G §2: a classification arriving after the trial result is late in the report AND on the TV',()=>{
@@ -68,7 +69,7 @@ test('0075-G §3: a short occlusion is not interpolated across its loss marker',
 test('0075-G §3: contact text always shows the clock uncertainty and the racket source',()=>{
  const hand={at:()=>({value:[0,1,0],gap:5,source:'forearm'})},ball={at:()=>({value:[.3,1.3,0],gap:5})};
  const c=contactEstimate({t:1000,uncertainty:35,hand,ball});
- assert.match(contactText(c,1),/horloge ±35 ms/);assert.match(contactText(c,1),/avant-bras \(orientation du téléphone absente\)/);
+ assert.match(contactText(c,1),/horloge ±35 ms/);assert.match(contactText(c,1),/avant-bras \(orientation du téléphone absente ou trop ancienne\)/);
  assert.match(contactText({...c,racket:'phone'},1),/orientée par le téléphone/);
  const u=contactText({status:'unobservable',uncertainty:60,reasons:['horloges imprécises : caméra non alignée']});
  assert.match(u,/^Contact non observable — horloges imprécises/);assert.match(u,/±60 ms/);
@@ -88,7 +89,7 @@ test('0077-G: orientation loss is an explicit marker, q → null → q, and a ne
  trackRacket(h,{q:[1,0,0,0],grip:1,sensed:1000},1010,st);
  trackRacket(h,null,1040,st);trackRacket(h,null,1080,st);
  assert.equal(h.at(1050,{maxGap:150,interpolate:false}),null,'old orientation not reused during the loss');assert.equal(h.last().value,null,'last() exposes the loss (racketNow falls back to the forearm)');
- trackRacket(h,{q:[0,1,0,0],grip:1,sensed:1075},1090,st);assert.deepEqual(h.at(1100,{maxGap:150,interpolate:false}).value,[0,1,0,0],'a sample sensed before the end of the loss is kept');
+ trackRacket(h,{q:[0,1,0,0],grip:1,sensed:1075},1090,st);assert.deepEqual(h.at(1100,{maxGap:150,interpolate:false}).value.q,[0,1,0,0],'a sample sensed before the end of the loss is kept');
  assert.equal(h.at(1060,{maxGap:150,interpolate:false}),null);
  trackRacket(h,{q:[0,0,1,0],grip:2,sensed:1200},1210,st);assert.equal(h.size(),1,'Recentrer: older grip frames cleared');assert.equal(st.grip,2);
 });
@@ -98,6 +99,32 @@ test('0077-G: an unclassified dated gesture blocks the non-stroke classification
  assert.equal(r.trials[0].unclassified,1);assert.equal(r.trials[0].validable,false);assert.equal(r.trials[0].correct,false,'no classification credit');
  assert.equal(r.trials[0].noTrigger,true,'no G1 hit: game-side success');assert.deepEqual(r.summary.noTrigger,{n:1,ok:1});
  assert.equal(r.summary.per.noise.planned,1);assert.equal(r.summary.per.noise.n,0);assert.equal(r.summary.per.noise.rateOfPlanned,0);
+});
+test('0083-G: one freshness rule for render and contact; provenance and age of the phone frame kept',()=>{
+ const h=createHistory(),st={grip:null};
+ trackRacket(h,{q:[1,0,0,0],at:1000,sensed:null,uncertainty:null,grip:1},1000,st);
+ const f=racketFrame(h,1149);assert.deepEqual(f.q,[1,0,0,0]);assert.equal(f.timed,false,'arrival-dated frame stays flagged');assert.equal(f.ageMs,149);
+ assert.equal(racketFrame(h,1151),null,'beyond RACKET_FRESH_MS: no phone frame, for the render as for the contact');assert.equal(RACKET_FRESH_MS,150);
+ trackRacket(h,{q:[0,1,0,0],at:1300,sensed:1290,uncertainty:4,grip:1},1300,st);assert.deepEqual(racketFrame(h,1300),{q:[0,1,0,0],ageMs:10,timed:true,uncertainty:4});
+ const hand={at:()=>({value:[0,1,0],gap:5,source:'phone',racketAgeMs:149,racketTimed:false})},ball={at:()=>({value:[0,1,0],gap:0})};
+ const c=contactEstimate({t:1149,uncertainty:5,hand,ball});assert.equal(c.racketAgeMs,149);
+ assert.match(contactText(c),/orientée par le téléphone \(mesure à 149 ms, non datée\)/);assert.ok(c.reasons.some(r=>/arrivée au serveur/.test(r)));
+});
+test('0079-G: unknown is never credited; classification and G1 are separate; joint verdict reported',()=>{
+ const u=trialOutcome({label:'noise',status:'complete',window:W,gestures:[{peak:14500,predicted:'unknown',rotation:600}]});
+ assert.equal(u.classification,'unknown');assert.equal(u.predicted,'unknown');assert.equal(u.correct,false);assert.equal(u.noTrigger,true);assert.equal(u.jointCorrect,false);
+ const n=trialOutcome({label:'noise',status:'complete',window:W,gestures:[{peak:14500,predicted:'no_stroke'}],swings:[{t:14500,reason:'too_far',requestId:'A'}]});
+ assert.equal(n.classification,'no_stroke');assert.equal(n.correct,true,'classifier right');assert.equal(n.noTrigger,false);assert.equal(n.jointCorrect,false);
+ const e=trialOutcome({label:'noise',status:'complete',window:W});assert.equal(e.classification,'no_episode');assert.equal(e.jointCorrect,true);
+ const fh=trialOutcome({label:'forehand',status:'complete',window:W,gestures:[G(14500,'forehand',{requestId:'b'})],swings:[{t:14490,reason:'too_far',requestId:'b'}]});
+ assert.equal(fh.correct,true);assert.equal(fh.jointCorrect,false,'recognised but the engine refused the hit');
+ const s=summarizeDrill([u,n,e,fh]);assert.deepEqual(s.noiseClasses,{unknown:1,no_stroke:1,no_episode:1});assert.equal(s.per.noise.correct,2);assert.equal(s.per.noise.joint,1);assert.equal(s.per.forehand.joint,0);
+});
+test('report: programme of 40 — planned, attempts, replays and missing complete trials are listed',()=>{
+ const phase=Object.fromEntries(DRILL_PHASES),m=(id,label,status,started)=>({kind:'trial',profile:'drill',trialId:id,label,status,started,ended:started+6800,recordedAt:started+11800,created:started-500,phaseMs:phase});
+ const r=pilotReport({manifests:[m('a','forehand','incomplete',10000),m('b','forehand','complete',30000),m('c','backhand','complete',50000)],events:[]});
+ assert.equal(r.programme.forehand.expected,10);assert.equal(r.programme.forehand.attempts,2);assert.equal(r.programme.forehand.complete,1);assert.equal(r.programme.forehand.missingComplete,9);
+ assert.equal(r.programme.smash.attempts,0);assert.equal(r.programme.smash.missingComplete,5);assert.equal(r.programme.total.expected,40);
 });
 test('server: gestures get an id; the classification traces gesture id and trial id',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'tp142-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

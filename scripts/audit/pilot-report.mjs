@@ -7,7 +7,7 @@
 import {readFileSync,readdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {drillWindow,trialOutcome,summarizeDrill,STROKE_LABELS} from '../../public/drill.js';
+import {drillWindow,trialOutcome,summarizeDrill,STROKE_LABELS,PILOT} from '../../public/drill.js';
 const quant=(a,p)=>{const s=a.filter(Number.isFinite).sort((x,y)=>x-y);return s.length?Math.round(s[Math.floor((s.length-1)*p)]):null;};
 const dist=a=>({n:a.filter(Number.isFinite).length,p50:quant(a,.5),p95:quant(a,.95)});
 const TERMINAL=['complete','incomplete','cancelled','error'];
@@ -46,8 +46,12 @@ export function pilotReport({manifests,events,phones=[]}){
  const sources={};for(const c of classified)sources[c.sources??'?']=(sources[c.sources??'?']??0)+1;
  // Events outside every trial window (between trials, free play) are listed, never assigned.
  const out=t=>Number.isFinite(t)&&!windows.some(([a,b])=>t>=a&&t<=b),outside={gestures:classifiedG.filter(x=>out(x.peak)).length,swings:s.filter(x=>out(x.t)).length};
- const keys=['trialId','label','status','predicted','correct','validable','noTrigger','gestures','strokeGestures','swings','swingRequests','swingsAccepted','swingsRefused','duplicate','falseTriggers','missedSwing','missedServe','clockMissing','late','unclassified','trialMismatch'];
- return {summary:summarizeDrill(results),outside,trials:results.map(r=>Object.fromEntries(keys.map(k=>[k,r[k]]))),
+ // Programme of the session (PILOT): trials never started or never completed are listed, never erased.
+ const programme={};for(const l of [...new Set(PILOT)]){const expected=PILOT.filter(x=>x===l).length,att=results.filter(r=>r.label===l),complete=att.filter(r=>r.status==='complete').length;
+  programme[l]={expected,attempts:att.length,complete,replays:Math.max(0,att.length-expected),missingComplete:Math.max(0,expected-complete)};}
+ programme.total=Object.values(programme).reduce((o,p)=>{for(const k in p)o[k]=(o[k]??0)+p[k];return o;},{});
+ const keys=['trialId','label','status','predicted','classification','correct','jointCorrect','validable','noTrigger','gestures','strokeGestures','swings','swingRequests','swingsAccepted','swingsRefused','duplicate','falseTriggers','missedSwing','missedServe','clockMissing','late','unclassified','trialMismatch'];
+ return {summary:summarizeDrill(results),programme,outside,trials:results.map(r=>Object.fromEntries(keys.map(k=>[k,r[k]]))),
   shadow:{...shadow,leadToPeakMs:dist(shadow.leadToPeakMs),afterOnsetMs:dist(shadow.afterOnsetMs)},timing:{...timing,phoneOffsetShiftMs:clockShifts(phones)},sources};
 }
 export function loadCaptures(root){

@@ -33,7 +33,8 @@ test('outcome: events outside the window, duplicates and the G1-linked gesture',
 });
 test('outcome: non-stroke trials count silent G1 hits as phantom hits',()=>{
  assert.equal(trialOutcome({label:'noise',status:'complete',window:W}).correct,true);
- const f=trialOutcome({label:'noise',status:'complete',window:W,swings:[{t:14000,reason:'serve'}],gestures:[G(14010,'no_stroke')]});assert.equal(f.correct,false);assert.equal(f.falseTriggers,1);
+ // 0079-G: explicit no_stroke is a right classification even if G1 fired; the joint verdict fails.
+ const f=trialOutcome({label:'noise',status:'complete',window:W,swings:[{t:14000,reason:'serve'}],gestures:[G(14010,'no_stroke')]});assert.equal(f.correct,true);assert.equal(f.jointCorrect,false);assert.equal(f.noTrigger,false);assert.equal(f.falseTriggers,1);
  assert.equal(trialOutcome({label:'noise',status:'complete',window:W,gestures:[G(14010,'forehand')]}).correct,false);
 });
 test('outcome: missing phone clock is flagged, not guessed',()=>{assert.equal(trialOutcome({label:'forehand',status:'complete',window:W,unattributed:1}).clockMissing,true);});
