@@ -88,7 +88,7 @@ test('A04 routes red→green: the published contact event carries the exact cent
  await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});
  await decided(app);await wait(20);
  const ev=app.g.contactEvent,c=app.contact.ball.find(b=>b.epoch===app.contact.decisions.at(-1)?.epoch&&b.t===app.contact.decisions.at(-1)?.t);
- assert.ok(ev&&c,JSON.stringify({ev,dec:app.contact.decisions.at(-1)}));
+ assert.ok(ev&&c,JSON.stringify({ev,dec:app.contact.decisions.at(-1),tc:Math.round(tc),ball:app.contact.ball.slice(-12).map(b=>[Math.round(b.t-tc),b.epoch,b.phase[0],b.capped?'C':'',Math.round(b.x)])}));
  assert.equal(ev.t,c.t,'exact contact time');assert.equal(ev.x,c.x);assert.equal(ev.y,c.y);assert.equal(ev.z,c.z);
  // Reference geometry of the bed at t_c (court metres), for the drawn-frame check — never used to move the drawn racket.
  assert.ok(Array.isArray(ev.ref?.head)&&ev.ref.head.length===3&&Array.isArray(ev.ref.v)&&Number.isFinite(ev.radius),JSON.stringify(ev));

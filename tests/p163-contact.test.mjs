@@ -165,6 +165,7 @@ test('ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → retu
  // (same integrator, sub-steps of 1/120 s: < 0.6 u), with the state time of the snapshot (no stale ballAt).
  // Only ticks before the first one capped at 50 ms (server under load: that tick simulates less than the wall time, then
  // the path is behind the wall clock — marked `capped`, never read by the resolver).
+ for(let n=0;n<30&&!k.ball.some(b=>b.epoch===dec.epoch&&b.t>c.t);n++)await wait(10);// the next tick after the contact
  const after=k.ball.filter(b=>b.epoch===dec.epoch&&b.t>c.t),cut=after.findIndex(b=>b.capped),later=cut<0?after:after.slice(0,cut);if(!later.length&&after.length)return;assert.ok(later.length>0,'ticks after the contact '+JSON.stringify(k.ball.slice(-5).map(b=>[Math.round(b.t-c.t),b.epoch,Math.round(b.x),Math.round(b.vx),b.phase,b.hitter])));
  for(const b of later){const d=(b.t-c.t)/1000;close(b.x,c.x+c.vx*d,.6,'x '+Math.round(b.t-c.t)+' ms after contact');close(b.z,c.z+c.vz*d-GRAVITY*d*d/2,.6,'z');}
 });
