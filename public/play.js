@@ -10,7 +10,7 @@ import {strikeWindow} from './strike-window.js';
 import {placeRoom,roomLine} from './room-rules.js';
 import {compactAthleteWorld,athleteWorld,racketGeometry} from './athlete3d.js';
 import {racketAxes} from './pose.js';
-import {createHistory,toServer,contactEstimate,contactText} from './sync-diag.js';
+import {createHistory,toServer,contactEstimate,contactText,trackRacket} from './sync-diag.js';
 import {classifyStroke,STROKE_NAMES} from './stroke-classifier.js';
 import {PILOT,DRILL_CUES,FED,drillWindow,drillPhase,feedAt,trialOutcome,summarizeDrill} from './drill.js';
 import {createBodyRecorder} from './body-rec.js';
@@ -20,7 +20,7 @@ let host=null,state=null,connected=false,gen=0,stream=null,pipeline=null,active=
 // P1.4: bounded histories on the SERVER clock. Diagnostic and display only: never an engine input.
 const hands=createHistory({span:4000}),anatomy=createHistory({span:4000}),balls=createHistory({span:4000}),rackets=createHistory({span:4000}),phases=createHistory({span:8000});
 const seenSwings=new Set(),seenGestures=new Set(),pendingGestures=[],latency={camera:[],swing:[],gesture:[]};
-let classRef=null,frameMeta=null,strokeShown=-Infinity,primed=false,gripSeen=null,drill=null,lastCut=0,drillFlash=null;
+let classRef=null,frameMeta=null,strokeShown=-Infinity,primed=false,drill=null,lastCut=0,drillFlash=null;
 const keep=(a,v)=>{a.push(v);if(a.length>300)a.shift();},quant=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return Math.round(s[Math.floor((s.length-1)*p)]);};
 const serverNow=()=>toServer(performance.now(),clock.get())?.t??null,side=()=>human()===0?1:-1;
 captureCanvas.width=320;captureCanvas.height=180;const captureCtx=captureCanvas.getContext('2d');
@@ -38,12 +38,13 @@ $('solo').onclick=async()=>{try{await post('/api/reset',{mode:'solo',immersive:t
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(e=>notice(e.message));
 $('feed').onclick=()=>post('/api/room-feed').catch(e=>notice(e.message));
 // P1.4: server-clock samples of ball, racket frame and game context; new timed swings and gestures.
+const racketGrip={grip:null};
 function onState(s){
  if(!Number.isFinite(s.t))return;const h=s.aiSlot===0?1:0;
  phases.push(s.t,[s.phase==='ready'&&s.serve===h?1:0]);
  if(s.placement==='room'&&s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(4,s.ball.z??8)));
  // A new centring (grip epoch) invalidates every older racket orientation.
- const rk=s.diag?.racket?.[h];if(rk){if(rk.grip!==gripSeen){gripSeen=rk.grip;rackets.clear();}rackets.push(rk.sensed??rk.at,rk.q);}
+ trackRacket(rackets,s.diag?.racket?.[h]??null,s.t,racketGrip);
  for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h)onSwing(w);}
  for(const g of s.diag?.gestures??[]){const k=g.id??'g'+g.arrival;if(seenGestures.has(k))continue;seenGestures.add(k);if(primed&&g.slot===h)pendingGestures.push(g);}
  primed=true;
@@ -130,7 +131,7 @@ function drillView(){
  if(!drill){text('drillStatus','Séance guidée : 40 essais sur le court (coups droits, revers, services, smashs, déplacements sans frappe). Démarre l’enregistrement du PC et celui du téléphone d’abord.');text('drillSummary','');return;}
  const c=drill.current,v=drill.view,s=summarizeDrill(drill.results.map(r=>r.outcome));
  text('drillStatus',(drill.finished?'Séance terminée':'Essai '+Math.min(drill.index+1,drill.program.length)+'/'+drill.program.length+(c?' · '+DRILL_CUES[c.label]+' · '+(c.window?drillPhase(c.window,serverNow())??'départ':'vérification des 3 sources')+(c.status==='preflight'&&v?.counts?' (téléphone '+v.counts.motion+'/'+v.counts.orientation+' · corps '+v.counts.body+' · jeu '+v.counts.game+')':''):''))+(c?.feedError?' · balle non présentée : '+c.feedError:'')+(drill.status?' · '+drill.status:''));
- text('drillSummary',Object.entries(s.per).map(([l,p])=>DRILL_CUES[l].toLowerCase()+' '+p.correct+'/'+p.n+(p.notComplete?' (+'+p.notComplete+' non complets)':'')+(p.unverifiable?' (+'+p.unverifiable+' sans horloge)':'')).join(' · ')+(s.complete?' · inversions CD↔RV '+s.swaps+' · frappes fantômes '+s.falseTriggers+' · frappes non déclenchées '+s.missedSwings+' · services manqués '+s.missedServes+' · doublons '+s.duplicates:'')+(drill.outside?' · hors essai '+drill.outside:'')+(late=>late?' · tardifs '+late:'')(drill.results.reduce((a,r)=>a+r.late+(r.outcome?.late??0),0)));
+ text('drillSummary',Object.entries(s.per).map(([l,p])=>DRILL_CUES[l].toLowerCase()+' '+p.correct+'/'+p.n+(p.notComplete?' (+'+p.notComplete+' non complets)':'')+(p.unverifiable?' (+'+p.unverifiable+' sans horloge)':'')).join(' · ')+(s.complete?' · inversions CD↔RV '+s.swaps+' · frappes fantômes '+s.falseTriggers+(s.noTrigger.n?' (non-frappes sans frappe déclenchée '+s.noTrigger.ok+'/'+s.noTrigger.n+')':'')+' · frappes non déclenchées '+s.missedSwings+' · services manqués '+s.missedServes+' · doublons '+s.duplicates:'')+(drill.outside?' · hors essai '+drill.outside:'')+(late=>late?' · tardifs '+late:'')(drill.results.reduce((a,r)=>a+r.late+(r.outcome?.late??0),0)));
  $('drill').textContent=drill.finished?'Nouvelle séance guidée':'Séance en cours…';
 }
 $('drill').onclick=()=>{if(drill&&!drill.finished)return;drill={program:[...PILOT],index:0,results:[],current:null,outside:0,retries:0,stop:false,finished:false,busy:false,status:null,view:null};drillView();};

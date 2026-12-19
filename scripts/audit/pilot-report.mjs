@@ -32,8 +32,8 @@ export function pilotReport({manifests,events,phones=[]}){
   const phases=m.phaseMs?Object.entries(m.phaseMs):undefined,window=Number.isFinite(m.started)?drillWindow(m.started,phases):null;
   const terminal=TERMINAL.includes(m.status),closedAt=terminal&&Number.isFinite(m.recordedAt)?m.recordedAt:null;if(window)windows.push(window.gesture);
   const unattributed=window?gestures.filter(x=>x.peak===null&&x.arrival>=window.gesture[0]&&x.arrival<=window.end+1500&&!(closedAt!==null&&x.arrival>closedAt)).length:0;
-  const r=trialOutcome({label:m.label,status:terminal?m.status:'pending',window,gestures:classifiedG,swings:s,unattributed,closedAt});
   const inW=x=>window&&x.peak>=window.gesture[0]&&x.peak<=window.gesture[1];
+  const r=trialOutcome({label:m.label,status:terminal?m.status:'pending',window,gestures:classifiedG,swings:s,unattributed,unclassified:g.filter(x=>inW(x)&&!x.classified).length,closedAt});
   r.trialId=m.trialId;r.unclassified=g.filter(x=>inW(x)&&!x.classified).length;r.trialMismatch=classifiedG.filter(x=>inW(x)&&x.trialId&&x.trialId!==m.trialId).length;results.push(r);
   // Shadow candidate (450 °/s): would it have fired in this trial? Measured, never applied.
   if(window&&r.status==='complete'){const inG=g.filter(inW),fired=inG.filter(x=>Number.isFinite(x.shadow));
@@ -46,7 +46,7 @@ export function pilotReport({manifests,events,phones=[]}){
  const sources={};for(const c of classified)sources[c.sources??'?']=(sources[c.sources??'?']??0)+1;
  // Events outside every trial window (between trials, free play) are listed, never assigned.
  const out=t=>Number.isFinite(t)&&!windows.some(([a,b])=>t>=a&&t<=b),outside={gestures:classifiedG.filter(x=>out(x.peak)).length,swings:s.filter(x=>out(x.t)).length};
- const keys=['trialId','label','status','predicted','correct','validable','gestures','strokeGestures','swings','swingRequests','swingsAccepted','swingsRefused','duplicate','falseTriggers','missedSwing','missedServe','clockMissing','late','unclassified','trialMismatch'];
+ const keys=['trialId','label','status','predicted','correct','validable','noTrigger','gestures','strokeGestures','swings','swingRequests','swingsAccepted','swingsRefused','duplicate','falseTriggers','missedSwing','missedServe','clockMissing','late','unclassified','trialMismatch'];
  return {summary:summarizeDrill(results),outside,trials:results.map(r=>Object.fromEntries(keys.map(k=>[k,r[k]]))),
   shadow:{...shadow,leadToPeakMs:dist(shadow.leadToPeakMs),afterOnsetMs:dist(shadow.afterOnsetMs)},timing:{...timing,phoneOffsetShiftMs:clockShifts(phones)},sources};
 }
@@ -57,5 +57,5 @@ export function loadCaptures(root){
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const root=process.argv[2];if(!root)throw Error('Usage: node scripts/audit/pilot-report.mjs <captures>');
- console.log(JSON.stringify({note:'Rapport agrégé : vérité terrain = étiquette de chaque essai serveur ; aucune image ni donnée corporelle.',...pilotReport(loadCaptures(resolve(root)))},null,1));
+ console.log(JSON.stringify({note:'Rapport agrégé : vérité terrain = étiquette de chaque essai serveur ; aucune image ni donnée corporelle. Taux sur les essais évaluables (n) ET sur les essais planifiés (rateOfPlanned). Non-frappe : absence de frappe G1 (noTrigger, côté jeu) distincte de la classification. Frontière de clôture : la TV date avec son horloge estimée, le rapport avec l’arrivée de la trace (quelques ms).',...pilotReport(loadCaptures(resolve(root)))},null,1));
 }

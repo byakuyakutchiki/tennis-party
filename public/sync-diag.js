@@ -8,9 +8,13 @@ const lerpValue=(a,b,k)=>Array.isArray(a)?a.map((v,i)=>v+(b[i]-v)*k):a;
 export function createHistory({span=3000,max=600}={}){
  let items=[];
  return {clear(){items=[];},size:()=>items.filter(s=>s.value!==null).length,
-  push(t,value){if(!fin(t)||items.length&&t<=(items.at(-1).until??items.at(-1).t))return false;value??=null;if(value===null&&!items.length)return false;
+  push(t,value){if(!fin(t))return false;value??=null;const m=items.at(-1);
+   if(!m)return value===null?false:(items.push({t,value}),true);
+   // A real sample sensed inside the loss interval (snapshot time > sensing time) ends the interval there.
+   if(value!==null&&m.value===null&&m.until!==undefined&&t>m.t&&t<=m.until)m.until=t-.1;
+   if(t<=(m.until??m.t))return false;
    // Consecutive losses form one interval: the marker keeps its first time and extends its end.
-   if(value===null&&items.at(-1).value===null){items.at(-1).until=t;return true;}
+   if(value===null&&m.value===null){m.until=t;return true;}
    items.push({t,value});const old=t-span;while(items.length>max||items.length&&items[0].t<old)items.shift();return true;},
   window(a,b){return items.filter(s=>s.t>=a&&s.t<=b&&s.value!==null);},
   // Last entry, a loss marker included (value null): callers must not reuse the sample before a loss.
@@ -29,6 +33,13 @@ export function createHistory({span=3000,max=600}={}){
    if(!interpolate||b.t-a.t>2*maxGap)return {value:(t-a.t<=b.t-t?a:b).value,gap,extrapolated:false};
    return {value:lerpValue(a.value,b.value,(t-a.t)/(b.t-a.t)),gap,extrapolated:false};
   }};
+}
+// 0077-G: phone racket frame of one snapshot. The server sends racket=null when the pose has no valid
+// orientation (touch, invalid quaternion, phone gone): that is an explicit LOSS at the snapshot time, so
+// the last orientation is never reused across it. A new grip epoch (Recentrer) clears older frames.
+export function trackRacket(history,rk,t,state){
+ if(rk&&Array.isArray(rk.q)){if(rk.grip!==state.grip){state.grip=rk.grip;history.clear();}return history.push(rk.sensed??rk.at,rk.q);}
+ return history.push(t,null);
 }
 // Local clock (performance.now of one device) → server clock, with its uncertainty.
 export function toServer(t,sync){return fin(t)&&sync&&fin(sync.offset)&&fin(sync.rtt)?{t:t+sync.offset,uncertainty:sync.rtt/2}:null;}

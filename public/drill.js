@@ -25,8 +25,10 @@ export const ACCEPTED=['serve','return'];
 // swings: [{t, reason, requestId, knownAt}]; unattributed: gestures whose peak is unknown (phone clock absent);
 // closedAt: server time at which the trial result was written. An event known after it is LATE:
 // counted apart, never used for the outcome (the TV had already shown the verdict).
-export function trialOutcome({label,status,window,gestures=[],swings=[],unattributed=0,closedAt=null}){
- const out={label,status,predicted:'none',correct:false,validable:true,gestures:0,strokeGestures:0,swings:0,swingRequests:0,swingsAccepted:0,swingsRefused:{},duplicate:false,falseTriggers:0,missedSwing:false,missedServe:false,clockMissing:unattributed>0,late:0};
+// unclassified: dated gestures of the window that never got a classification (report only; the TV
+// classifies every gesture it shows). They block a classification verdict, never a server fact.
+export function trialOutcome({label,status,window,gestures=[],swings=[],unattributed=0,unclassified=0,closedAt=null}){
+ const out={label,status,predicted:'none',correct:false,validable:true,noTrigger:false,gestures:0,strokeGestures:0,swings:0,swingRequests:0,swingsAccepted:0,swingsRefused:{},duplicate:false,falseTriggers:0,missedSwing:false,missedServe:false,clockMissing:unattributed>0,late:0};
  if(!window)return out;
  const late=x=>fin(closedAt)&&fin(x.knownAt)&&x.knownAt>closedAt;
  const gIn=gestures.filter(x=>inside(x.peak,window.gesture)),sIn=swings.filter(x=>inside(x.t,window.gesture)),g=gIn.filter(x=>!late(x)),s=sIn.filter(x=>!late(x));
@@ -36,9 +38,10 @@ export function trialOutcome({label,status,window,gestures=[],swings=[],unattrib
  out.swingsAccepted=s.filter(x=>ACCEPTED.includes(x.reason)).length;for(const x of s)if(!ACCEPTED.includes(x.reason))out.swingsRefused[x.reason??'?']=(out.swingsRefused[x.reason??'?']??0)+1;
  const strokes=g.filter(x=>STROKE_LABELS.includes(x.predicted));out.strokeGestures=strokes.length;
  // A gesture without a phone clock cannot be placed in time: the trial cannot be scored either way.
+ // Non-stroke: "no G1 hit" (server fact, game side) and "classified as no stroke" are two metrics.
  if(label==='noise'){
-  out.falseTriggers=s.length;out.predicted=strokes.length?strokes[0].predicted:g.length?'no_stroke':'none';
-  if(unattributed>0&&!s.length&&!strokes.length){out.validable=false;return out;}
+  out.falseTriggers=s.length;out.noTrigger=s.length===0;out.predicted=strokes.length?strokes[0].predicted:g.length?'no_stroke':'none';
+  if((unattributed>0||unclassified>0)&&!s.length&&!strokes.length){out.validable=false;return out;}
   out.correct=s.length===0&&strokes.length===0;
   return out;
  }
@@ -46,7 +49,7 @@ export function trialOutcome({label,status,window,gestures=[],swings=[],unattrib
  const linked=g.find(x=>x.requestId&&s.some(y=>y.requestId===x.requestId)),main=linked??[...g].sort((a,b)=>(b.rotation??0)-(a.rotation??0))[0];
  out.predicted=main?main.predicted:'none';out.duplicate=strokes.length>1;
  out.missedSwing=s.length===0;if(label==='serve')out.missedServe=!s.some(x=>x.reason==='serve');
- if(unattributed>0&&!g.length){out.validable=false;return out;}
+ if((unattributed>0||unclassified>0)&&!g.length){out.validable=false;return out;}
  out.correct=out.predicted===label;
  return out;
 }
@@ -57,12 +60,15 @@ export function summarizeDrill(results){
  // Server facts (G1 requests, phantom hits, missed serves) need no phone clock: counted on every complete trial.
  const done=results.filter(r=>r.status==='complete'),complete=results.filter(r=>r.status==='complete'&&r.validable!==false),labels=[...new Set(results.map(r=>r.label))],matrix={},per={};
  for(const r of complete){matrix[r.label]??={};matrix[r.label][r.predicted]=(matrix[r.label][r.predicted]??0)+1;}
- for(const l of labels){const rs=complete.filter(r=>r.label===l),k=rs.filter(r=>r.correct).length;per[l]={n:rs.length,correct:k,rate:rs.length?k/rs.length:null,ci:wilson(k,rs.length),notComplete:results.filter(r=>r.label===l&&r.status!=='complete').length,unverifiable:results.filter(r=>r.label===l&&r.status==='complete'&&r.validable===false).length};}
+ for(const l of labels){const rs=complete.filter(r=>r.label===l),k=rs.filter(r=>r.correct).length;per[l]={n:rs.length,correct:k,rate:rs.length?k/rs.length:null,ci:wilson(k,rs.length),planned:results.filter(r=>r.label===l).length,rateOfPlanned:results.filter(r=>r.label===l).length?k/results.filter(r=>r.label===l).length:null,
+  notComplete:results.filter(r=>r.label===l&&r.status!=='complete').length,unverifiable:results.filter(r=>r.label===l&&r.status==='complete'&&r.validable===false).length};}
  const predictedAs=l=>complete.filter(r=>r.predicted===l&&STROKE_LABELS.includes(l)),precision={};
  for(const l of STROKE_LABELS){const p=predictedAs(l);if(p.length)precision[l]={n:p.length,correct:p.filter(r=>r.label===l).length};}
  return {trials:results.length,complete:complete.length,matrix,per,precision,
   swaps:complete.filter(r=>r.label==='forehand'&&r.predicted==='backhand'||r.label==='backhand'&&r.predicted==='forehand').length,
   falseTriggers:done.filter(r=>r.label==='noise').reduce((s,r)=>s+r.falseTriggers,0),
+  // Game side of the non-stroke trials, scored on every complete one (no phone clock needed).
+  noTrigger:{n:done.filter(r=>r.label==='noise').length,ok:done.filter(r=>r.label==='noise'&&r.noTrigger).length},
   missedServes:done.filter(r=>r.label==='serve'&&r.missedServe).length,missedSwings:done.filter(r=>r.label!=='noise'&&r.missedSwing).length,
   duplicates:complete.filter(r=>r.duplicate).length,clockMissing:results.filter(r=>r.clockMissing).length,unverifiable:results.filter(r=>r.status==='complete'&&r.validable===false).length,late:results.reduce((s,r)=>s+(r.late??0),0),
   swingRequests:done.reduce((s,r)=>s+(r.swingRequests??0),0),swingsAccepted:done.reduce((s,r)=>s+(r.swingsAccepted??0),0),

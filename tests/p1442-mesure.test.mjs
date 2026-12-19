@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {DRILL_PHASES,drillWindow,trialOutcome,summarizeDrill} from '../public/drill.js';
-import {createHistory,contactEstimate,contactText} from '../public/sync-diag.js';
+import {createHistory,contactEstimate,contactText,trackRacket} from '../public/sync-diag.js';
 import {createRecorder} from '../public/rec.js';
 import {validate} from '../public/capture.js';
 import {pilotReport,clockShifts} from '../scripts/audit/pilot-report.mjs';
@@ -82,6 +82,22 @@ test('0075-G §3: a phone re-synchronisation inside a segment is written as a cl
  const c=sent[0],marks=c.events.filter(e=>e.marker==='clock');assert.equal(c.clock.offset,5000,'header keeps the opening offset');
  assert.equal(marks.length,1,'one marker per change, none when unchanged');assert.equal(marks[0].info,'5012.5;6.0');
  assert.deepEqual(clockShifts([c]),{segments:1,n:1,p50:13,p95:13,max:12.5});
+});
+test('0077-G: orientation loss is an explicit marker, q → null → q, and a new grip clears older frames',()=>{
+ const h=createHistory(),st={grip:null};
+ trackRacket(h,{q:[1,0,0,0],grip:1,sensed:1000},1010,st);
+ trackRacket(h,null,1040,st);trackRacket(h,null,1080,st);
+ assert.equal(h.at(1050,{maxGap:150,interpolate:false}),null,'old orientation not reused during the loss');assert.equal(h.last().value,null,'last() exposes the loss (racketNow falls back to the forearm)');
+ trackRacket(h,{q:[0,1,0,0],grip:1,sensed:1075},1090,st);assert.deepEqual(h.at(1100,{maxGap:150,interpolate:false}).value,[0,1,0,0],'a sample sensed before the end of the loss is kept');
+ assert.equal(h.at(1060,{maxGap:150,interpolate:false}),null);
+ trackRacket(h,{q:[0,0,1,0],grip:2,sensed:1200},1210,st);assert.equal(h.size(),1,'Recentrer: older grip frames cleared');assert.equal(st.grip,2);
+});
+test('0077-G: an unclassified dated gesture blocks the non-stroke classification verdict, not the game verdict',()=>{
+ const phase=Object.fromEntries(DRILL_PHASES),manifests=[{kind:'trial',profile:'drill',trialId:'t1',label:'noise',status:'complete',started:10000,ended:16800,recordedAt:21800,created:9500,phaseMs:phase}];
+ const r=pilotReport({manifests,events:[{kind:'gesture',id:'00000000000000b1',peak:14500,start:14440,arrival:14800,features:{peakRotation:600}}]});
+ assert.equal(r.trials[0].unclassified,1);assert.equal(r.trials[0].validable,false);assert.equal(r.trials[0].correct,false,'no classification credit');
+ assert.equal(r.trials[0].noTrigger,true,'no G1 hit: game-side success');assert.deepEqual(r.summary.noTrigger,{n:1,ok:1});
+ assert.equal(r.summary.per.noise.planned,1);assert.equal(r.summary.per.noise.n,0);assert.equal(r.summary.per.noise.rateOfPlanned,0);
 });
 test('server: gestures get an id; the classification traces gesture id and trial id',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'tp142-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
