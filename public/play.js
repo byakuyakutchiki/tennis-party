@@ -18,7 +18,7 @@ import {PILOT,DRILL_CUES,FED,STROKE_LABELS,drillWindow,drillPhase,feedAt,trialOu
 import {createBodyRecorder} from './body-rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 import {createTraining,trainingChecks,diagnoseNone,TRAINING_NAMES} from './training.js';
-import {sweepContact,createPassTracker,contactLine} from './string-contact.js';
+import {sweepContact,createPassTracker,passStep,contactLine} from './string-contact.js';
 const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),overlay=$('joints'),overlayCtx=overlay.getContext('2d'),captureCanvas=document.createElement('canvas'),tracker=createRoomTracker(),compactTracker=createCompactTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
 let host=null,state=null,connected=false,gen=0,stream=null,pipeline=null,active=false,starting=false,cal=null,rigCal=null,neutral=null,calibration=null,points=null,rawWorld=null,tracked=null,pose=null,lastSeen=-Infinity,lastSent=-Infinity,sending=false,serverLost=true,recording=false,recordBusy=false,beat=0,renderer=null,previousInference=0,fps=0,lastSync=0,compactObserved=null;
 // P1.4: bounded histories on the SERVER clock. Diagnostic and display only: never an engine input.
@@ -53,24 +53,33 @@ const racketGrip={grip:null};
 // P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
 // nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
 const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;
-function stringSample(t){const b=balls.at(t,{maxGap:60}),w=hands.at(t,{maxGap:80}),q=racketFrame(rackets,t);
- // An undated phone orientation (arrival time only) is not precise enough for a contact: unobserved.
- if(!b||!w||!q||!q.timed)return null;
+// 0096-G: a 5 ms step counts as observed only near REAL samples (ball and wrist ≤ 40 ms, phone orientation measured
+// ≤ 50 ms before) and with a dated phone orientation whose clock is known to ±40 ms; otherwise unobserved.
+const STRING_GAP_MS=40,STRING_RACKET_AGE_MS=50,STRING_CLOCK_MS=40;
+function stringSample(t){const b=balls.at(t,{maxGap:STRING_GAP_MS}),w=hands.at(t,{maxGap:STRING_GAP_MS}),q=racketFrame(rackets,t);
+ if(!b||!w||!q||!q.timed||!(q.ageMs<=STRING_RACKET_AGE_MS)||!(q.uncertainty<=STRING_CLOCK_MS))return null;
  return {ball:b.value,geo:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,racketAxes(q.q,side()))};}
 function stringCheck(){
  const now=serverNow();if(!pendingPass||now===null||now<pendingPass.to+250)return;const p=pendingPass;pendingPass=null;const pc=clock.get();
- const c=pc&&pc.rtt/2<=40?sweepContact({from:p.from,to:p.to,radius:ballRadius(),sample:stringSample}):{status:'unobservable',reasons:['horloge PC imprécise : caméra et balle non alignées']};
+ // The ball radius must be the one of the whole pass: a size changed meanwhile cancels the diagnostic.
+ const c=p.radius!==ballRadius()?{status:'unobservable',reasons:['taille de balle changée pendant le passage']}:pc&&pc.rtt/2<=STRING_CLOCK_MS?sweepContact({from:p.from,to:p.to,radius:p.radius,sample:stringSample}):{status:'unobservable',reasons:['horloge PC imprécise : caméra et balle non alignées']};
  const k=c.status+(p.engine==='return'?'+':'-');stringTally[k]=(stringTally[k]??0)+1;const n=s=>(stringTally[s+'+']??0)+(stringTally[s+'-']??0);
  text('stringContact',contactLine(c,p.engine)+'\nCette page : touché '+n('contact')+' (dont renvoyées '+(stringTally['contact+']??0)+') · frôlé '+n('near')+' · raté '+n('miss')+' (dont renvoyées '+(stringTally['miss+']??0)+') · non observable '+n('unobservable'));$('stringContact').hidden=false;stringShown=performance.now();}
 function onState(s){
  if(!Number.isFinite(s.t))return;
  if(training&&!s.training){training=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');trainStatus('Entraînement arrêté (nouvelle partie).',true);}const h=s.aiSlot===0?1:0;
  phases.push(s.t,[s.phase==='ready'&&s.serve===h?1:0]);
- if(s.placement==='room'&&s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(ballRadius()*40,s.ball.z??8)));
- if(s.placement==='room'){const done=passes.update(s,Number.isFinite(s.ballAt)&&s.phase==='playing'?s.ballAt:s.t,h);if(done)pendingPass=done;}
  // A new centring (grip epoch) invalidates every older racket orientation.
  trackRacket(rackets,s.diag?.racket?.[h]??null,s.t,racketGrip);
- for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h)onSwing(w);}
+ const newSwings=[];for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h){onSwing(w);newSwings.push(w);}}
+ // P1.6b (0096-G): the swings of THIS snapshot (the return that turned the ball comes in the same snapshot) are counted
+ // before the pass closes; the pass ends at the last INCOMING ball sample, and a loss marker cuts the ball path, so
+ // nothing is interpolated across a return, a point or a new rally (ballAt is the last physics tick, not the event).
+ if(s.placement==='room'){const lastB=balls.last(),done=passStep(passes,s,h,{swings:newSwings,endAt:lastB?.value?lastB.t:undefined});
+  if(done)pendingPass=done;
+  if((done||s.phase!=='playing')&&lastB?.value)balls.push(lastB.t+.1,null);
+  if(s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(ballRadius()*40,s.ball.z??8)));
+  const cur=passes.current();if(cur&&cur.radius===undefined)cur.radius=ballRadius();}
  for(const g of s.diag?.gestures??[]){const k=g.id??'g'+g.arrival;if(seenGestures.has(k))continue;seenGestures.add(k);if(primed&&g.slot===h){pendingGestures.push(g);training?.received(g,s.t);}}
  primed=true;
 }
@@ -79,7 +88,7 @@ function onSwing(w){
  if(Number.isFinite(w.detect)){const l=w.arrival-w.detect;keep(latency.swing,l);text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : détection téléphone → serveur '+Math.round(l)+' ms ±'+Math.round(w.uncertainty)+' · médiane '+quant(latency.swing,.5)+' ms');}
  else text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : heure de détection non transmise (horloge du téléphone absente)');
  drillAttach('swings',{t:w.detect??w.arrival,reason:w.reason,requestId:w.requestId,knownAt:w.arrival});
- lastActivity=Math.max(lastActivity,w.arrival);training?.swing({requestId:w.requestId,reason:w.reason});passes.swing(w.reason,w.arrival);
+ lastActivity=Math.max(lastActivity,w.arrival);training?.swing({requestId:w.requestId,reason:w.reason});
 }
 // Racket head on the court at server time t, from the camera wrist/elbow and the phone frame at that time.
 const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=racketFrame(rackets,t),axes=q?racketAxes(q.q,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm',...(q?{racketAgeMs:q.ageMs,racketTimed:q.timed,racketUncertainty:q.uncertainty}:{})};}};

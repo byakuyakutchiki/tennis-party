@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {newGame,reset,setPlacement,bodyPosition,tick} from '../engine.mjs';
 import {roomBase,roomLine,launchRoom,BASELINE_HALF,SERVICE_HALF,BALL_SIZES,UNITS_PER_M,GRAVITY,NET_HEIGHT,LOB_Z,DEEP_TARGET,SLOW_TARGET} from '../public/room-rules.js';
 import {strikeWindow} from '../public/strike-window.js';
-import {sweepContact,bedDistance,createPassTracker,contactLine,STRING_A,STRING_B,MAX_HOLE_MS} from '../public/string-contact.js';
+import {sweepContact,bedDistance,ellipseGap,createPassTracker,passStep,contactLine,STRING_A,STRING_B,MAX_HOLE_MS} from '../public/string-contact.js';
 import {createApp} from '../server.mjs';
 
 function room(){const g=newGame();g.mode='solo';g.players=['Ludo','IA'];g.aiSlot=1;setPlacement(g,'room');reset(g);bodyPosition(g,0,1000,{depth:0});return g;}
@@ -98,8 +98,42 @@ test('P1.6b: one pass per incoming ball, with the engine verdict kept apart (ret
  const g=room(),p=createPassTracker({windowOf:strikeWindow});g.phase='playing';
  g.ball={x:600,y:270,z:40,vx:-400,vy:0,vz:0,bounces:1,hitter:1};assert.equal(p.update(g,0,0),null);assert.equal(p.current(),null,'far ball: no pass yet');
  g.ball.x=roomLine(g,0)+150;p.update(g,100,0);assert.equal(p.current().from,100);
- p.swing('too_far',110);p.swing('return',140);g.ball.vx=400;const d=p.update(g,150,0);assert.deepEqual(d,{from:100,to:150,engine:'return'});
+ p.swing('too_far',110);p.swing('return',140);g.ball.vx=400;const d=p.update(g,150,0);assert.deepEqual(d,{id:1,from:100,to:150,engine:'return'});
  g.ball={x:roomLine(g,0)+100,y:270,z:40,vx:-400,vy:0,vz:0,bounces:1,hitter:1};p.update(g,200,0);g.phase='ready';assert.equal(p.update(g,260,0).engine,null,'point over without swing');
  g.phase='playing';g.ball={x:roomLine(g,0)+100,y:270,z:40,vx:-400,vy:0,vz:0,bounces:1,hitter:1};p.update(g,300,0);p.swing('height',320);g.ball.x=roomLine(g,0)-130;
  const gone=p.update(g,400,0);assert.equal(gone.engine,'height');assert.match(contactLine({status:'unobservable',reasons:['x']},gone.engine),/frappe refusée \(height\)/);
+});
+
+// ---------- 0096-G: the two reproduced defects, and the reviewer's limits
+const FLAT2={head:[0,0,0],u:[1,0,0],axis:[0,1,0],v:[0,0,1]};
+test('0096-G: a contact candidate after a hole or a jump is NOT a contact (exact reproductions of the review)',()=>{
+ const hole=sweepContact({from:0,to:200,radius:.05,sample:t=>t<60?{ball:[0,0,.8],geo:FLAT2}:t<150?null:{ball:[0,0,-.01],geo:FLAT2}});
+ assert.equal(hole.status,'unobservable');assert.equal(hole.hole,90);assert.match(hole.reasons[0],/perte de suivi/);
+ const jump=sweepContact({from:0,to:200,radius:.05,sample:t=>({ball:[0,0,t<100?1:-.01],geo:FLAT2})});
+ assert.equal(jump.status,'unobservable');assert.match(jump.reasons[0],/saut/);
+ const first=sweepContact({from:0,to:50,radius:.05,sample:t=>({ball:[0,0,0],geo:FLAT2})});assert.equal(first.status,'unobservable','touching from the first sample: no observed approach');
+ // A contact observed with a linked approach is kept even if tracking is lost afterwards.
+ const kept=sweepContact({from:0,to:200,radius:.05,sample:t=>t>110?null:{ball:[0,0,15*(100-t)/1000],geo:FLAT2}});assert.equal(kept.status,'contact');
+});
+test('0096-G: exact distance outside the string-bed ellipse (not the radial approximation)',()=>{
+ assert.ok(Math.abs(ellipseGap(.3,0)-(.3-STRING_A))<1e-6);assert.ok(Math.abs(ellipseGap(0,-.4)-(.4-STRING_B))<1e-6);assert.equal(ellipseGap(.05,.05),0);
+ const brute=(x,y)=>{let m=Infinity;for(let i=0;i<200000;i++){const a=i/200000*2*Math.PI;m=Math.min(m,Math.hypot(x-STRING_A*Math.cos(a),y-STRING_B*Math.sin(a)));}return m;};
+ for(const [x,y] of [[.2,.2],[.13,.1],[-.3,.05],[.01,.25]])assert.ok(Math.abs(ellipseGap(x,y)-brute(x,y))<1e-4,x+','+y);
+ assert.ok(Math.abs(bedDistance({x:.2,y:.2,n:.1},.05)-(Math.hypot(brute(.2,.2),.1)-.05))<1e-4);
+});
+test('0096-G: the return carried by the SAME snapshot that turns the ball is counted; never overwritten by a refused duplicate',()=>{
+ const g=room(),p=createPassTracker({windowOf:strikeWindow}),L=roomLine(g,0);g.phase='playing';
+ g.ball={x:L+150,y:270,z:40,vx:-400,vy:0,vz:0,bounces:1,hitter:1};g.ballAt=100;assert.equal(passStep(p,g,0),null);
+ // Snapshot of the return: ball already outgoing, ballAt = last physics tick, the accepted swing arrives after it.
+ g.ball.vx=400;g.ballAt=150;const d=passStep(p,g,0,{swings:[{slot:0,reason:'return',arrival:151}],endAt:149});
+ assert.deepEqual(d,{id:1,from:100,to:149,engine:'return'},'pass ends at the last incoming sample, with the return');
+ g.ball={x:L+150,y:270,z:40,vx:-400,vy:0,vz:0,bounces:1,hitter:1};g.ballAt=300;passStep(p,g,0);
+ passStep(p,g,0,{swings:[{slot:0,reason:'too_far',arrival:310},{slot:0,reason:'return',arrival:330},{slot:0,reason:'cooldown',arrival:335},{slot:1,reason:'return',arrival:336}]});
+ g.ball.vx=400;assert.equal(passStep(p,g,0).engine,'return','accepted return kept; other slot ignored');
+});
+test('P1.6a (found by the browser run): a training feed reaches the REQUESTED side at the player line, slow or normal',()=>{
+ for(const slow of [true,false])for(const aim of [-.4,.3]){const g=room();if(slow)g.depths[1]=480+SERVICE_HALF;g.training={kind:'forehand',ball:true,last:null};g.phase='ready';
+  const L=roomLine(g,0);launchRoom(g,1,aim,.32,'serve',{slow,atLine:L});let y=null,inWin=false;
+  for(let k=0;k<1500&&g.phase==='playing';k++){const x0=g.ball.x;g.body.at+=8;tick(g,1/120,g.body.at);inWin||=strikeWindow(g,0)?.status==='in_window';if(x0>L&&g.ball.x<=L){y=g.ball.y;break;}}
+  assert.ok(y!==null&&Math.abs(y-(270+aim*172))<3,(slow?'slow ':'normal ')+aim+' → y '+y);assert.ok(inWin||Math.abs(aim*172)>75,'reachable');}
 });

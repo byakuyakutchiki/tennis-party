@@ -22,7 +22,9 @@ export function heldBall(g,i){return {x:roomLine(g,i)+(i===0?1:-1)*12,y:g.paddle
 // SLOW_TARGET past the net so that it comes DOWN to hip height at the player's line (same gravity and net,
 // not a slowed-down display). Synthetic engine timings (tests/p16-sensations): see P16_TIMINGS there.
 export const LOB_Z=105,LOB_SPEED=480,SLOW_SPEED=300,SLOW_TARGET=225,DEEP_TARGET=430;
-export function launchRoom(g,i,aim,power,kind,{slow=false}={}){
+// atLine (training feeds): the lateral aim is met at THAT x (the receiver's line) instead of at the bounce. The
+// ground track is straight (vx and vy lose the same 12 % at the bounce), so vy follows from the slope.
+export function launchRoom(g,i,aim,power,kind,{slow=false,atLine=null}={}){
  if(kind==='lob'){const b=heldBall(g,i),dir=i===0?1:-1,vx=dir*(slow?SLOW_SPEED:LOB_SPEED),t=Math.max(.8,(roomLine(g,1-i)-b.x)/vx),targetY=270+clamp(aim,-1,1)*172;
   g.ball={x:b.x,y:b.y,z:b.z,vx,vy:(targetY-b.y)/t,vz:(LOB_Z-b.z+GRAVITY*t*t/2)/t,bounces:0,hitter:i};g.phase='playing';return;}
  const b=kind==='serve'?heldBall(g,i):{...g.ball},dir=i===0?1:-1;
@@ -31,7 +33,7 @@ export function launchRoom(g,i,aim,power,kind,{slow=false}={}){
  const targetX=480+dir*(slow?SLOW_TARGET:DEEP_TARGET),targetY=270+clamp(aim,-1,1)*172;
  const vx=dir*(slow?SLOW_SPEED:425+clamp(power,0,1)*145),flight=Math.max(.65,(targetX-b.x)/vx);
  // Gravity and flight target are explicit. Clearance is encouraged for playable rallies.
- const vy=(targetY-b.y)/flight;
+ const vy=Number.isFinite(atLine)&&(atLine-b.x)*dir>0?(targetY-b.y)*vx/(atLine-b.x):(targetY-b.y)/flight;
  let vz=(GRAVITY*flight*flight/2-b.z)/flight;
  const netT=(480-b.x)/vx;
  if(netT>0&&netT<flight)vz=Math.max(vz,(NET_HEIGHT+8-b.z+GRAVITY*netT*netT/2)/netT);
