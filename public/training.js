@@ -10,7 +10,11 @@ const OVERHEAD=['serve','smash'];
 // Engine refusal reasons → what the player can change.
 export const REFUSAL_HELP={too_far:'balle hors de portée à cet instant : frappe un peu plus tôt ou plus tard',out_of_reach:'balle trop loin sur le côté : décale-toi vers elle',
  height:'balle pas à bonne hauteur : attends qu’elle redescende ou remonte',cooldown:'deux frappes trop rapprochées : un seul geste',other_turn:'la balle ne venait pas vers toi',
- other_serve:'ce n’est pas à toi de servir',tracking_lost:'corps perdu par la caméra au moment de frapper',practice_no_ball:'exercice sans balle'};
+ other_serve:'ce n’est pas à toi de servir',tracking_lost:'corps perdu par la caméra au moment de frapper',practice_no_ball:'exercice sans balle',
+ contact_miss:'ton tamis est passé à côté de la balle : place la raquette sur sa trajectoire',contact_gesture:'la balle a rencontré un tamis immobile ou qui reculait : avance la raquette vers la balle',
+ contact_unobservable:'contact non observable (bras ou téléphone perdu) : reste dans le champ de la caméra',contact_late:'décision trop tardive pour être montrée à temps : essaie un délai D plus grand',
+ contact_angle:'face du tamis tournée de côté : la balle serait repartie à travers la raquette',contact_discontinuity:'la balle avait déjà rebondi ou le point était fini',contact_duplicate:'un seul geste par balle',
+ contact_no_clock:'heure du geste inconnue : recentre le téléphone'};
 // Preflight: each failing check names the action that fixes it (never a silent disabled button).
 export function trainingChecks({phone,sensorsAgeMs,centred,body,room,ball}){
  return [
@@ -46,7 +50,7 @@ export function judge(kind,ball,{gesture=null,swing=null,diag=''}={}){
   if(!ball)return {...out,success:true};
   if(!swing)return {...out,success:false,title:'✓ '+TRAINING_NAMES[kind]+' RECONNU',ballLine:'✗ BALLE NON RENVOYÉE',help:'le téléphone n’a pas envoyé de frappe pour ce geste'};
   const ok=swing.reason===(kind==='serve'?'serve':'return');
-  return {...out,success:ok,title:'✓ '+TRAINING_NAMES[kind]+(ok?' RÉUSSI':' RECONNU'),ballLine:ok?'✓ BALLE RENVOYÉE':'✗ BALLE NON RENVOYÉE',help:ok?'':REFUSAL_HELP[swing.reason]??swing.reason};
+  return {...out,success:ok,title:'✓ '+TRAINING_NAMES[kind]+(ok?' RÉUSSI':' RECONNU'),ballLine:ok?'✓ BALLE RENVOYÉE'+(swing.contact?(swing.contact.assisted?' (tamis, contact assisté)':' (tamis)'):''):'✗ BALLE NON RENVOYÉE',help:ok?'':REFUSAL_HELP[swing.reason]??swing.reason};
  }
  if(label==='unknown')return {result:'unknown',success:false,title:'? GESTE INDÉTERMINÉ',help:why||'téléphone et caméra ne sont pas d’accord'};
  if(label==='no_stroke')return {result:'small',success:false,title:'? PAS DE FRAPPE LUE',help:'rotation trop faible : geste plus ample et plus franc'};

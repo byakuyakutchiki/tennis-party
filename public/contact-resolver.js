@@ -16,7 +16,7 @@ import {STRING_A,STRING_B,local,ellipseGap} from './string-contact.js';
 import {GRAVITY} from './room-rules.js';
 const fin=Number.isFinite,add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],lerp=(a,b,k)=>a.map((v,i)=>v+(b[i]-v)*k);
 // Parameters are HYPOTHESES to sweep, not values measured on a player (0113-G).
-export const CONTACT_DEFAULTS={margin:.03,headMin:1.5,before:80,after:400,armLink:80,armGap:40,racketLink:100,racketGap:50,clockMax:40,anchorLink:100,step:1,velocityMs:5,delta:25,extrapolate:50};
+export const CONTACT_DEFAULTS={margin:.03,headMin:1.5,before:80,after:400,armLink:80,armGap:40,racketLink:100,racketGap:50,clockMax:40,anchorLink:100,step:1,velocityMs:5,delta:25,extrapolate:50,wait:200};
 // Bracketing samples around t among those RECEIVED by `now` (an entry without reception time counts as known only
 // when `now` is not given). Returns {a,b,k} for interpolation, {a} for an exact hit, or null.
 function bracket(list,t,now,link,gap){
@@ -60,12 +60,15 @@ export const deliverable=(tc,tDec,D,delta=CONTACT_DEFAULTS.delta)=>fin(tc)&&fin(
 export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,from=-Infinity,now,params={}}){
  const p={...CONTACT_DEFAULTS,...params},out={status:'pending',reasons:[]};
  if(!fin(cand?.detect)){Object.assign(out,{status:'unobservable'});out.reasons.push('heure du geste inconnue (horloge du téléphone)');return out;}
- const t0=Math.max(from,cand.detect-p.before),tEnd=cand.detect+p.after,last=Math.min(tEnd,now);
+ // Horizon: newest camera frame AND phone sample already received. Beyond it the data are on their way, not missing
+ // (a frame captured but not yet arrived is never a « hole »); after the window + `wait`, what is missing is missing.
+ const seen=list=>{let m=-Infinity;for(const s of list)if(!fin(now)||!fin(s.received)||s.received<=now)m=Math.max(m,s.t);return m;};
+ const t0=Math.max(from,cand.detect-p.before),tEnd=cand.detect+p.after,closed=now>=tEnd+p.wait,horizon=Math.min(seen(arm),seen(racket)),last=Math.min(tEnd,now,closed?Infinity:horizon);
  // gaps: steps where the ball exists but the racket is not observed — a miss is never claimed across them.
- let prev=null,best=null,missing=null,gaps=0;
+ let prev=null,best=null,missing=null,racketMissing=null,gaps=0;
  for(let t=Math.ceil(t0);t<=last;t+=p.step){
   const b=ballAt(t,{ball,epoch,now,params:p}),r=b?racketAt(t,{arm,racket,anchor,side,now,params:p}):{missing:'balle'};
-  if(!b||r.missing){missing=r.missing??'balle';if(b)gaps++;prev=null;continue;}
+  if(!b||r.missing){missing=r.missing??'balle';if(b){gaps++;racketMissing=r.missing;}prev=null;continue;}
   const c=world(b),l=local(c,r.geo),gap=ellipseGap(l.x,l.y),inPlane=Math.max(0,gap-p.margin),d=Math.hypot(inPlane,l.n)-radius,s={t,l,d,gap,b,geo:r.geo};
   // needMargin: this contact exists only thanks to the margin (without it the ball surface would not reach the bed).
   let hit=null,needMargin=false;
@@ -77,7 +80,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
    const face=Math.sign(prev.l.n)||1,normal=hit.geo.v.map(v=>v*face);
    // Head velocity from the same geometry 5 ms before and after (court frame), toward the ball along the normal.
    const g1=racketAt(t-p.velocityMs,{arm,racket,anchor,side,now,params:p}),g2=racketAt(t+p.velocityMs,{arm,racket,anchor,side,now,params:p});
-   if(g2.missing&&t+p.velocityMs>now)return out; // still pending: the head motion after contact is not known yet
+   if((g1.missing||g2.missing)&&!closed&&t+p.velocityMs>horizon)return out; // pending: the frames after the contact are on their way
    if(g1.missing||g2.missing){Object.assign(out,{status:'unobservable',t});out.reasons.push('mouvement de la tête non observé autour du contact ('+(g1.missing??g2.missing)+')');return out;}
    const v=sub(g2.geo.head,g1.geo.head).map(x=>x*1000/(2*p.velocityMs)),headToward=dot(v,normal);
    const res={t,face,normal,gap:Math.max(0,hit.gap),assisted:needMargin,headToward,ball:hit.b,head:hit.geo.head};
@@ -87,9 +90,9 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
   if(!best||d<best.d)best={t,d};
   prev=s;
  }
- if(now<tEnd&&last<now+1)return out; // window still open
+ if(!closed&&last<tEnd)return out; // window still open, or its last frames still on their way
  if(!best){Object.assign(out,{status:'unobservable'});out.reasons.push((missing??'données')+' manquant pendant tout le geste');return out;}
- if(gaps){Object.assign(out,{status:'unobservable',minDistance:best.d});out.reasons.push(missing+' non observé pendant une partie du geste');return out;}
+ if(gaps){Object.assign(out,{status:'unobservable',minDistance:best.d});out.reasons.push(racketMissing+' non observé pendant une partie du geste');return out;}
  return Object.assign(out,{status:'miss',minDistance:best.d,t:best.t});
 }
 // 0113-G point 3: the outgoing ball must move AWAY from the bed on the hit face faster than the head moves toward it;

@@ -92,7 +92,9 @@ test('TP-C03 window, holes, clock: too early/late, 90 ms camera hole, undated or
  assert.equal(run(scene({timed:false}),{now:1460}).status,'unobservable');
  assert.equal(run(scene({uncertainty:null}),{now:1460}).status,'unobservable');
  assert.equal(resolveContact({...scene(),cand:{detect:null},now:1460}).status,'unobservable','no phone clock');
- assert.equal(run({...scene(),racket:[]},{now:1460}).status,'unobservable','orientation cleared by a new grip epoch');
+ // Orientation cleared by a new grip epoch: nothing to wait for any more once the window + 200 ms is over → unobservable;
+ // before that the resolver waits (data may still be on their way), it never guesses.
+ assert.equal(run({...scene(),racket:[]},{now:1460}).status,'pending');assert.equal(run({...scene(),racket:[]},{now:1600}).status,'unobservable','orientation cleared by a new grip epoch');
  // Causality: samples received after `now` do not exist.
  const s=scene();for(const a of s.arm)a.received=a.t+60;assert.equal(run(s,{now:1060}).status,'pending','arm after contact not received yet');
 });
@@ -123,28 +125,38 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // (so every sample can be sent at once, dated by the server clock, and the decision is still due before presentation).
 async function playScene({app,post,admin,token},{dx=0,speed=3}){
  const Lr=app.g.depths[0];app.g.ball={x:Lr+12+300*.12,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};app.g.phase='playing';
+ // The phone streams its orientation in real time while the ball comes (dated by its own clock = server clock here).
+ for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}
  // Last ball state recorded by the server WITH its tick time (before the feature exists: current state, time ≈ now).
- await wait(110);const te=performance.now(),e=app.contact?.ball?.at(-1)??{...app.g.ball,t:te},tc=e.t-50;
- // Hand oracle from the authoritative ball NOW (no resolver involved): ballistic back to t_c.
+ const te=performance.now(),e=app.contact?.ball?.at(-1)??{...app.g.ball,t:te},tc=e.t-15;
+ // Hand oracle from the authoritative ball (no resolver involved): ballistic back to t_c.
  const dt=(tc-e.t)/1000,bx=e.x+e.vx*dt,bz=e.z+e.vz*dt-GRAVITY*dt*dt/2,Zb=(480-bx)/40,Zp=Zb+R,za=(480-Lr)/40;
  const head=t=>[dx,bz/40,Zp-speed*(t-tc)/1000],anchor=[0,0,za];
- const arm=[];for(let t=tc-100;t<=e.t;t+=33){const H=head(t),w=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[w[0]-anchor[0],w[1],w[2]-anchor[2]],elbow:[w[0]-anchor[0],w[1]-.3,w[2]-anchor[2]]});}
- await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:tc-45,clock:{offset:0,rtt:2}});await wait(30);
- await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:tc+45,clock:{offset:0,rtt:2}});
+ // Camera frames every 33 ms, never at t_c (−24 ms and +9 ms around it), all already captured (≤ last tick, t_c + 15).
+ const arm=[];for(let t=tc-90;t<=e.t;t+=33){const H=head(t),w=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[w[0]-anchor[0],w[1],w[2]-anchor[2]],elbow:[w[0]-anchor[0],w[1]-.3,w[2]-anchor[2]]});}
  const sw=await post('/api/swing',{token,aim:0,power:.5,requestId:'00112233aabbccdd',at:tc-60,clock:{offset:0,rtt:2}});
  await post('/api/body',{admin,position:0,depth:0,hand:'right',at:1,arm});
- return {sw,tc,bx,bz};
+ // The phone keeps streaming: the orientation after the contact is what tells the head motion through it.
+ await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});
+ return {sw,tc,bx,bz,e};
 }
 
 test('ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → returned FROM the ball centre at t_c', async t=>{
  const s=await server(t,{contact:{D:150,margin:0}});assert.equal(s.start.status,200);
- const {sw,tc,bx,bz}=await playScene(s,{});
+ const {sw,tc,e}=await playScene(s,{});
  assert.equal(sw.body.reason,'candidate','the stroke opens a candidate, it does not hit by itself');
  await wait(60);
- const dec=s.app.contact.decisions.at(-1);assert.equal(dec?.status,'contact',JSON.stringify(dec));close(dec.t,tc,1.01,'t_c');
+ const k=s.app.contact,dec=k.decisions.at(-1);
+ assert.equal(dec?.status,'contact',JSON.stringify({dec,cand:k.candidates.map(c=>c.detect-tc),arm:k.arm.map(a=>Math.round(a.t-tc)),racket:k.racket.map(r=>Math.round(r.t-tc)),ball:k.ball.slice(-6).map(b=>[Math.round(b.t-tc),b.epoch])}));close(dec.t,tc,1.01,'t_c');
  assert.ok(s.app.g.ball.vx>0,'ball going back to the coach');
- // Restart point = incoming ball centre at t_c (hand oracle from the authoritative ball), within 1 mm (0.04 u).
- const c=s.app.contact.ball.find(b=>b.epoch===dec.epoch);close(c.x,bx+(-300)*(dec.t-tc)/1000,.04,'x at t_c');close(c.z,bz,.04,'z at t_c');
+ // ONE decision per stroke (the TV keeps the first one per requestId): the accepted stroke is never also a « duplicate ».
+ assert.deepEqual(k.decisions.filter(d=>d.requestId===dec.requestId).map(d=>d.status),['contact']);
+ // Restart point = incoming ball centre at the decided step (hand oracle: ballistic from the authoritative tick state), 1 mm (0.04 u).
+ const c=k.ball.find(b=>b.epoch===dec.epoch),dt=(dec.t-e.t)/1000;close(c.x,e.x+e.vx*dt,.04,'x at t_c');close(c.z,e.z+e.vz*dt-GRAVITY*dt*dt/2,.04,'z at t_c');
+ // 0113-G: no double tick — every later tick state of the new path is the outgoing ballistic from the contact entry
+ // (same integrator, sub-steps of 1/120 s: < 0.6 u), with the state time of the snapshot (no stale ballAt).
+ const later=k.ball.filter(b=>b.epoch===dec.epoch&&b.t>c.t);assert.ok(later.length>0,'ticks after the contact '+JSON.stringify(k.ball.slice(-5).map(b=>[Math.round(b.t-c.t),b.epoch,Math.round(b.x),Math.round(b.vx),b.phase,b.hitter])));
+ for(const b of later){const d=(b.t-c.t)/1000;close(b.x,c.x+c.vx*d,.6,'x '+Math.round(b.t-c.t)+' ms after contact');close(b.z,c.z+c.vz*d-GRAVITY*d*d/2,.6,'z');}
 });
 
 test('ROUTES TP-C02 N1 (red before): same stroke and body, bed 1 m beside the ball → never returned', async t=>{
@@ -166,4 +178,60 @@ test('ROUTES TP-C05: the contact option is refused without ball, for the serve e
  assert.equal((await s.post('/api/practice',{admin:s.admin,action:'start',kind:'serve',ball:true,contact:{D:100}})).status,400,'serve exercise');
  assert.equal((await s.post('/api/practice',{admin:s.admin,action:'start',kind:'backhand',ball:true,contact:{D:100,margin:.03}})).status,200);
  assert.deepEqual(s.app.g.training.contact,{D:100,margin:.03});
+});
+
+test('ROUTES TP-C03: same ball, same G1, bed still or receding → the ball meets it but is NOT returned (gesture)', async t=>{
+ for(const speed of [0,-2]){
+  const s=await server(t,{contact:{D:150,margin:0}});const {sw}=await playScene(s,{speed});assert.equal(sw.body.reason,'candidate');await wait(60);
+  const dec=s.app.contact.decisions.at(-1);assert.equal(dec?.status,'gesture',speed+' m/s : '+JSON.stringify(dec));assert.ok(s.app.g.ball.vx<0,'ball not returned');
+  assert.equal(s.app.g.contactEvent,undefined);
+ }
+});
+
+test('ROUTES TP-C03: decision that cannot reach the screen in time (D 20 ms < δ) → late, never applied', async t=>{
+ const s=await server(t,{contact:{D:20,margin:0}});await playScene(s,{});await wait(60);
+ assert.equal(s.app.contact.decisions.at(-1)?.status,'late');assert.ok(s.app.g.ball.vx<0);
+});
+
+test('ROUTES TP-C03: same requestId twice → one candidate; a stroke without phone clock is refused, not guessed', async t=>{
+ const s=await server(t,{contact:{D:150,margin:0}});const Lr=s.app.g.depths[0];s.app.g.ball={x:Lr+60,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};s.app.g.phase='playing';await wait(60);
+ const at=performance.now(),a=await s.post('/api/swing',{token:s.token,aim:0,power:.5,requestId:'aaaaaaaaaaaaaaaa',at,clock:{offset:0,rtt:2}});
+ const b=await s.post('/api/swing',{token:s.token,aim:0,power:.5,requestId:'aaaaaaaaaaaaaaaa',at,clock:{offset:0,rtt:2}});
+ assert.equal(a.body.reason,'candidate');assert.equal(b.body.reason,'duplicate');assert.equal(s.app.contact.candidates.length,1);
+ const c=await s.post('/api/swing',{token:s.token,aim:0,power:.5,requestId:'bbbbbbbbbbbbbbbb',at});assert.equal(c.body.reason,'contact_no_clock');
+});
+
+// ---------- Part 3: the delayed common view (view-time.js) — what the TV shows around a contact.
+import {createViewTrack,pushBall,applyContact,presentAt,pushPose,poseAt} from '../public/view-time.js';
+// Server ticks every 47 ms (measured on Windows), ball −300 u/s; contact decided at t_c = 1100 (ball centre x_c), outgoing
+// +497.5 u/s; display frames every 16.7 ms at T_vue = now − D. Hand oracle: incoming x(t) = 600 − 0.3·(t − 1000).
+function viewRun({D,decideAt}){
+ const v=createViewTrack(),xIn=t=>600-.3*(t-1000),tc=1100,xc=xIn(tc),xOut=t=>xc+.4975*(t-tc),frames=[];let decided=false;
+ for(let now=1000;now<=1500;now+=1){
+  if(now%47===0){if(!decided&&now>=decideAt){applyContact(v,{seq:1,t:tc,x:xc,y:270,z:60});decided=true;}pushBall(v,now,{x:decided&&now>tc?xOut(now):xIn(now),y:270,z:60});}
+  if(Math.abs(now%16.7)<1&&now>1000+D){const f=presentAt(v,now,D);if(f.ball)frames.push({T:f.T,x:f.ball.x});}
+ }
+ return {v,frames,xc,tc};
+}
+test('VIEW TP-C01/C04: decision delivered before the screen reaches t_c → no frame beyond the bed, continuous path, T_vue never goes back', ()=>{
+ const {v,frames,xc}=viewRun({D:100,decideAt:1150});// decided 50 ms after t_c, D − δ = 75 ms
+ assert.equal(v.violations,0);assert.ok(frames.length>15);
+ assert.ok(frames.every(f=>f.x>=xc-1e-9),'the ball never shown past the contact point before being returned');
+ for(let i=1;i<frames.length;i++){assert.ok(frames[i].T>=frames[i-1].T,'monotonic');const dx=Math.abs(frames[i].x-frames[i-1].x),dt=frames[i].T-frames[i-1].T;assert.ok(dx<=.4975*dt+1e-6,'step '+dx.toFixed(3)+' u in '+dt.toFixed(1)+' ms ≤ fastest authoritative speed');}
+});
+test('VIEW: a decision arriving after the screen showed t_c is a counted violation (never redrawn, never hidden)', ()=>{
+ const {v,frames,xc}=viewRun({D:60,decideAt:1199});
+ assert.equal(v.violations,1);assert.ok(frames.some(f=>f.x<xc-1),'the late case really showed the ball past the bed: that is why it is refused upstream (deliverable)');
+});
+test('VIEW: pose interpolated joint by joint between two camera frames; no pose across a loss', ()=>{
+ const v=createViewTrack();pushPose(v,100,{16:{x:0,y:0,z:0,visibility:1}});pushPose(v,133,{16:{x:.33,y:.66,z:0,visibility:.8}});
+ const p=poseAt(v,122);close(p[16].x,.22,1e-12);close(p[16].y,.44,1e-12);assert.equal(p[16].visibility,.8);
+ pushPose(v,166,null);assert.equal(poseAt(v,200),null);
+});
+
+test('TP-C03 causality (campaign finding): a frame captured but not yet received is « on its way », not a hole', ()=>{
+ // Camera 60 ms behind: the frame of 1036 ms (just after the contact at 1024) arrives at 1096.
+ const s=scene();for(const a of s.arm)a.received=a.t+60;for(const q of s.racket)q.received=q.t+20;
+ assert.equal(run(s,{now:1090}).status,'pending','before the frame after the contact has arrived');
+ const c=run(s,{now:1097});assert.equal(c.status,'contact','decided as soon as it arrives');assert.equal(c.t,1024);
 });
