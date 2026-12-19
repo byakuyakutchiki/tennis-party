@@ -8,6 +8,8 @@ const gate=createSwingGate();let hitBusy=false;
 const strokes=createStrokeFeatures();let heading=null,grip=null,gripEpoch=0;
 const candidate=()=>$('detector').value==='candidate';
 import {pinFromHash} from './join.js';
+// Version proof: the build seen at load is this page's; a different one later (server switched) asks for a reload.
+{let first=null;const check=()=>fetch('/api/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{const b=h.build;if(!b)return;first??=b.id;document.getElementById('buildInfo').textContent='version '+b.version+' · '+b.commit+(b.dirty?' (modifiée)':'');document.getElementById('staleBanner').hidden=b.id===first;}).catch(()=>{});check();setInterval(check,5000);}
 import {createRecorder} from './rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 const sync=createClockSync({fetchTime:fetchServerTime});

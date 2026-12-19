@@ -47,15 +47,15 @@ test('setup check: the fixture quaternion gives a vertical shaft and a face norm
 
 test('TP-C01 P1: bed moving toward the ball at 3 m/s + real stroke → contact at 1023.81 ms (hand oracle), between two camera frames', ()=>{
  // Closing speed 7.5 + 3 = 10.5 m/s; gap 0.30 − 0.05 = 0.25 m → 23.81 ms (0113-G). 1 ms steps → first step at or after it: 1024.
- const c=run(scene({speed:3}));assert.equal(c.status,'contact',c.reasons.join());assert.equal(c.t,1024);assert.equal(c.assisted,false);
+ const c=run(scene({speed:3}));assert.equal(c.status,'contact',c.reasons.join());close(c.t,1023.8095,.05,'t_c, hand oracle 0.25/10.5 s');assert.equal(c.assisted,false);
  close(c.headToward,3,1e-6,'head speed toward the ball');assert.equal(c.face,-1);[0,0,-1].forEach((v,i)=>close(c.normal[i],v,1e-9,'normal toward the ball'));
  // The ball state at contact is the incoming ball (centre 0.12143 m from its start, hand oracle), not a point on the strings.
- close(c.ball.x,BALL0.x-300*.024,1e-9,'300 u/s × 24 ms = 7.2 u of travel');
+ close(c.ball.x,BALL0.x-300*.0238095,1e-3,'300 u/s × 23.81 ms = 7.143 u of travel');
 });
 
 test('TP-C03: same ball, same zone, same G1 — still bed or receding bed never returns the ball (0113-G point 2)', ()=>{
- const still=run(scene({speed:0}),{now:1460});assert.equal(still.status,'gesture');assert.equal(still.t,1034,'geometric meeting at 33.3 ms (static plane oracle)');
- const back=run(scene({speed:-2}),{now:1460});assert.equal(back.status,'gesture');assert.equal(back.t,1046,'closing 5.5 m/s → 45.45 ms');
+ const still=run(scene({speed:0}),{now:1460});assert.equal(still.status,'gesture');close(still.t,1033.333,.05,'geometric meeting at 33.33 ms (static plane oracle)');
+ const back=run(scene({speed:-2}),{now:1460});assert.equal(back.status,'gesture');close(back.t,1045.4545,.05,'closing 5.5 m/s → 45.45 ms');
  assert.ok(back.headToward<0);
  // Head speed threshold is a swept hypothesis (1.5 / 2.9 / 5 m/s; 2.9 rather than exactly 3 = the head speed itself).
  for(const [hm,ok] of [[1.5,true],[2.9,true],[5,false]])assert.equal(run(scene({speed:3}),{params:{headMin:hm}}).status,ok?'contact':'gesture','headMin '+hm);
@@ -76,12 +76,12 @@ test('TP-C02 margin: rim touch is real contact; 2 cm beyond the ball radius is A
 });
 
 test('TP-C02 two faces, and a face spinning in its own plane between two phone samples (slerp) keeps the exact oracle', ()=>{
- const back=run(scene({q:BACK}));assert.equal(back.status,'contact');assert.equal(back.face,1);assert.equal(back.t,1024);
+ const back=run(scene({q:BACK}));assert.equal(back.status,'contact');assert.equal(back.face,1);close(back.t,1023.8095,.05);
  // Shaft tilted by ±10° about the face normal from one phone sample to the next: the bed plane does not move, the head
  // moves within it (≤ 7.5 cm < semi-axis 11.6 cm) — contact time unchanged.
  const tilt=t=>{const a=(t<1010?-10:10)*Math.PI/180;return [Math.sin(a),Math.cos(a),0];};
  const spin=run(scene({qs:t=>quatFor(tilt(t),[0,0,-1]),shaft:t=>{const k=Math.min(1,Math.max(0,(t-980)/40));const a=(-10+20*k)*Math.PI/180;return [Math.sin(a),Math.cos(a),0];}}));
- assert.equal(spin.status,'contact',spin.reasons.join());assert.equal(spin.t,1024);
+ assert.equal(spin.status,'contact',spin.reasons.join());close(spin.t,1023.8095,.05);
 });
 
 test('TP-C03 window, holes, clock: too early/late, 90 ms camera hole, undated or unknown-uncertainty phone → never a contact', ()=>{
@@ -121,6 +121,8 @@ async function server(t,{contact}={}){
  return {app,post,admin,token,start};
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// Wait for the server's decision itself (≤ 800 ms) rather than a fixed delay: under CPU load the test's own requests are slow.
+const decided=async(app,n=1)=>{for(let k=0;k<80&&app.contact.decisions.length<n;k++)await wait(10);};
 // Puts the 0110-G ball in play, lets the server tick, then plans a contact 50 ms in the PAST of the last recorded tick
 // (so every sample can be sent at once, dated by the server clock, and the decision is still due before presentation).
 async function playScene({app,post,admin,token},{dx=0,speed=3}){
@@ -128,12 +130,15 @@ async function playScene({app,post,admin,token},{dx=0,speed=3}){
  // The phone streams its orientation in real time while the ball comes (dated by its own clock = server clock here).
  for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}
  // Last ball state recorded by the server WITH its tick time (before the feature exists: current state, time ≈ now).
- const te=performance.now(),e=app.contact?.ball?.at(-1)??{...app.g.ball,t:te},tc=e.t-15;
- // Hand oracle from the authoritative ball (no resolver involved): ballistic back to t_c.
+ const te=performance.now(),last=app.contact?.ball?.at(-1)??{...app.g.ball,t:te},tc=last.t-15;
+ // Hand oracle from the authoritative ball (no resolver involved): ballistic from the last recorded tick BEFORE t_c — the
+ // server defines the ball between ticks from that one (under CPU load the 50 ms dt cap makes ticks not exactly linear
+ // in wall time, so another tick would give a slightly different point; that clock is jalon 2 work, 0115-G point 2).
+ const e=app.contact?.ball?.filter(b=>b.epoch===last.epoch&&b.t<=tc).at(-1)??last;
  const dt=(tc-e.t)/1000,bx=e.x+e.vx*dt,bz=e.z+e.vz*dt-GRAVITY*dt*dt/2,Zb=(480-bx)/40,Zp=Zb+R,za=(480-Lr)/40;
  const head=t=>[dx,bz/40,Zp-speed*(t-tc)/1000],anchor=[0,0,za];
  // Camera frames every 33 ms, never at t_c (−24 ms and +9 ms around it), all already captured (≤ last tick, t_c + 15).
- const arm=[];for(let t=tc-90;t<=e.t;t+=33){const H=head(t),w=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[w[0]-anchor[0],w[1],w[2]-anchor[2]],elbow:[w[0]-anchor[0],w[1]-.3,w[2]-anchor[2]]});}
+ const arm=[];for(let t=tc-90;t<=last.t;t+=33){const H=head(t),w=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[w[0]-anchor[0],w[1],w[2]-anchor[2]],elbow:[w[0]-anchor[0],w[1]-.3,w[2]-anchor[2]]});}
  const sw=await post('/api/swing',{token,aim:0,power:.5,requestId:'00112233aabbccdd',at:tc-60,clock:{offset:0,rtt:2}});
  await post('/api/body',{admin,position:0,depth:0,hand:'right',at:1,arm});
  // The phone keeps streaming: the orientation after the contact is what tells the head motion through it.
@@ -145,7 +150,7 @@ test('ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → retu
  const s=await server(t,{contact:{D:150,margin:0}});assert.equal(s.start.status,200);
  const {sw,tc,e}=await playScene(s,{});
  assert.equal(sw.body.reason,'candidate','the stroke opens a candidate, it does not hit by itself');
- await wait(60);
+ await decided(s.app);await wait(20);
  const k=s.app.contact,dec=k.decisions.at(-1);
  assert.equal(dec?.status,'contact',JSON.stringify({dec,cand:k.candidates.map(c=>c.detect-tc),arm:k.arm.map(a=>Math.round(a.t-tc)),racket:k.racket.map(r=>Math.round(r.t-tc)),ball:k.ball.slice(-6).map(b=>[Math.round(b.t-tc),b.epoch])}));close(dec.t,tc,1.01,'t_c');
  assert.ok(s.app.g.ball.vx>0,'ball going back to the coach');
@@ -155,7 +160,9 @@ test('ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → retu
  const c=k.ball.find(b=>b.epoch===dec.epoch),dt=(dec.t-e.t)/1000;close(c.x,e.x+e.vx*dt,.04,'x at t_c');close(c.z,e.z+e.vz*dt-GRAVITY*dt*dt/2,.04,'z at t_c');
  // 0113-G: no double tick — every later tick state of the new path is the outgoing ballistic from the contact entry
  // (same integrator, sub-steps of 1/120 s: < 0.6 u), with the state time of the snapshot (no stale ballAt).
- const later=k.ball.filter(b=>b.epoch===dec.epoch&&b.t>c.t);assert.ok(later.length>0,'ticks after the contact '+JSON.stringify(k.ball.slice(-5).map(b=>[Math.round(b.t-c.t),b.epoch,Math.round(b.x),Math.round(b.vx),b.phase,b.hitter])));
+ // Only ticks before the first one capped at 50 ms (server under load: that tick simulates less than the wall time, then
+ // the path is behind the wall clock — marked `capped`, never read by the resolver).
+ const after=k.ball.filter(b=>b.epoch===dec.epoch&&b.t>c.t),cut=after.findIndex(b=>b.capped),later=cut<0?after:after.slice(0,cut);if(!later.length&&after.length)return;assert.ok(later.length>0,'ticks after the contact '+JSON.stringify(k.ball.slice(-5).map(b=>[Math.round(b.t-c.t),b.epoch,Math.round(b.x),Math.round(b.vx),b.phase,b.hitter])));
  for(const b of later){const d=(b.t-c.t)/1000;close(b.x,c.x+c.vx*d,.6,'x '+Math.round(b.t-c.t)+' ms after contact');close(b.z,c.z+c.vz*d-GRAVITY*d*d/2,.6,'z');}
 });
 
@@ -233,5 +240,5 @@ test('TP-C03 causality (campaign finding): a frame captured but not yet received
  // Camera 60 ms behind: the frame of 1036 ms (just after the contact at 1024) arrives at 1096.
  const s=scene();for(const a of s.arm)a.received=a.t+60;for(const q of s.racket)q.received=q.t+20;
  assert.equal(run(s,{now:1090}).status,'pending','before the frame after the contact has arrived');
- const c=run(s,{now:1097});assert.equal(c.status,'contact','decided as soon as it arrives');assert.equal(c.t,1024);
+ const c=run(s,{now:1097});assert.equal(c.status,'contact','decided as soon as it arrives');close(c.t,1023.8095,.05);
 });

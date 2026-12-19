@@ -86,8 +86,10 @@ export function createCourtRenderer(canvas){
   for(const s of [-1,1])box([s*5.7,.52,0],[.045,.52,.045],'#b5c3c6');box([0,.94,0],[5.7,.027,.027],'#e8eede');
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
- const strokes=[null,null];let lastState=null,receivedAt=0;
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible}={}){
+ const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null;
+ // exact (P1.6.4): the state is already AT the instant to show (delayed common view) — no extrapolation at all.
+// lastDraw: the human racket and the ball exactly as handed to drawRacket / the sphere (read back to check an impact).
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false}={}){lastDraw={racket:null,ball:null};
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
@@ -101,12 +103,12 @@ export function createCourtRenderer(canvas){
     const style={shirt:isHuman?'#17647b':'#b75d3e',skin:isHuman?'#a77555':'#d9ad88'};
     if(player.skin&&!(isHuman&&compact))renderSkin(world,style,vp,eye);
     const j=player.hand==='left'?15:16;
-    if(player.racket&&world[j]&&world[j-2])drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false,isHuman?racket:null);
+    if(player.racket&&world[j]&&world[j-2]){drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false,isHuman?racket:null);if(isHuman)lastDraw.racket={wrist:world[j],elbow:world[j-2],side:s,angle:state.poses?.[i]?.angle??0,orient:racket};}
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
-  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');}
+  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(!exact&&state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
   return diagnostic;
  }
- return {render};
+ return {render,lastDraw:()=>lastDraw};
 }

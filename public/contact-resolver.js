@@ -43,7 +43,8 @@ export function racketAt(t,{arm,racket,anchor,side,now,params=CONTACT_DEFAULTS})
 export function ballAt(t,{ball,epoch,now,params=CONTACT_DEFAULTS}){
  const p={...CONTACT_DEFAULTS,...params};let a=null,b=null;
  for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
- if(!a)return null;if(b&&b.bounces!==a.bounces)return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
+ // b.capped: the server simulated less than the wall time before b (dt cap under load): not ballistic in wall time there.
+ if(!a)return null;if(b&&(b.bounces!==a.bounces||b.capped))return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
  const dt=(t-a.t)/1000,z=a.z+a.vz*dt-GRAVITY*dt*dt/2;if(z<0)return null;
  return {x:a.x+a.vx*dt,y:a.y+a.vy*dt,z,vx:a.vx,vy:a.vy,vz:a.vz-GRAVITY*dt,bounces:a.bounces};
 }
@@ -66,24 +67,33 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  const t0=Math.max(from,cand.detect-p.before),tEnd=cand.detect+p.after,closed=now>=tEnd+p.wait,horizon=Math.min(seen(arm),seen(racket)),last=Math.min(tEnd,now,closed?Infinity:horizon);
  // gaps: steps where the ball exists but the racket is not observed — a miss is never claimed across them.
  let prev=null,best=null,missing=null,racketMissing=null,gaps=0;
+ // Signed distance (m) between the ball surface and the string bed (with the margin, 0 in strict mode) at any instant,
+ // recomputed from ballAt/racketAt — null when the ball or the racket is not observed there.
+ const state=t=>{const b=ballAt(t,{ball,epoch,now,params:p});if(!b)return null;const r=racketAt(t,{arm,racket,anchor,side,now,params:p});if(r.missing)return null;
+  const l=local(world(b),r.geo),gap=ellipseGap(l.x,l.y);return {t,l,gap,d:Math.hypot(Math.max(0,gap-p.margin),l.n)-radius,b,geo:r.geo};};
+ // 0117-G: t_c = the FIRST real transition positive → non-positive, refined by bisection to < 1 µs (≤ 0.5 mm of relative
+ // motion). Between two 1 ms steps that both stay positive but cross the face plane, the step is subdivided: a contact
+ // exists only if the sphere really reaches the bed somewhere (a plane crossing alone is never a contact).
+ const refine=(a,s)=>{if(!(s.d<=0)){let lo=a,hi=null;for(let k=1;k<=20;k++){const m=state(a.t+(s.t-a.t)*k/20);if(!m)return {missing:true};if(m.d<=0){hi=m;break;}lo=m;}if(!hi)return null;a=lo;s=hi;}
+  for(let k=0;k<30;k++){const m=state((a.t+s.t)/2);if(!m)return {missing:true};if(m.d<=0)s=m;else a=m;}return s;};
  for(let t=Math.ceil(t0);t<=last;t+=p.step){
   const b=ballAt(t,{ball,epoch,now,params:p}),r=b?racketAt(t,{arm,racket,anchor,side,now,params:p}):{missing:'balle'};
   if(!b||r.missing){missing=r.missing??'balle';if(b){gaps++;racketMissing=r.missing;}prev=null;continue;}
-  const c=world(b),l=local(c,r.geo),gap=ellipseGap(l.x,l.y),inPlane=Math.max(0,gap-p.margin),d=Math.hypot(inPlane,l.n)-radius,s={t,l,d,gap,b,geo:r.geo};
+  const s=state(t),d=s.d;
   // needMargin: this contact exists only thanks to the margin (without it the ball surface would not reach the bed).
   let hit=null,needMargin=false;
-  if(prev){
-   if(prev.d>0&&d<=0){hit=s;needMargin=Math.hypot(Math.max(0,gap),l.n)-radius>0;}
-   else if(Math.sign(prev.l.n)!==Math.sign(l.n)&&prev.l.n!==0){const k=prev.l.n/(prev.l.n-l.n),x=prev.l.x+(l.x-prev.l.x)*k,y=prev.l.y+(l.y-prev.l.y)*k,g=Math.max(0,ellipseGap(x,y));if(Math.max(0,g-p.margin)<=radius){hit=s;needMargin=g>radius;}}
+  if(prev&&prev.d>0&&(d<=0||Math.sign(prev.l.n)!==Math.sign(s.l.n)&&prev.l.n!==0)){
+   const h=refine(prev,s);if(h?.missing){gaps++;racketMissing='données';prev=null;continue;}
+   if(h){hit=h;needMargin=Math.hypot(Math.max(0,h.gap),h.l.n)-radius>0;}
   }
   if(hit){
-   const face=Math.sign(prev.l.n)||1,normal=hit.geo.v.map(v=>v*face);
+   const t=hit.t,face=Math.sign(prev.l.n)||1,normal=hit.geo.v.map(v=>v*face);
    // Head velocity from the same geometry 5 ms before and after (court frame), toward the ball along the normal.
    const g1=racketAt(t-p.velocityMs,{arm,racket,anchor,side,now,params:p}),g2=racketAt(t+p.velocityMs,{arm,racket,anchor,side,now,params:p});
    if((g1.missing||g2.missing)&&!closed&&t+p.velocityMs>horizon)return out; // pending: the frames after the contact are on their way
    if(g1.missing||g2.missing){Object.assign(out,{status:'unobservable',t});out.reasons.push('mouvement de la tête non observé autour du contact ('+(g1.missing??g2.missing)+')');return out;}
    const v=sub(g2.geo.head,g1.geo.head).map(x=>x*1000/(2*p.velocityMs)),headToward=dot(v,normal);
-   const res={t,face,normal,gap:Math.max(0,hit.gap),assisted:needMargin,headToward,ball:hit.b,head:hit.geo.head};
+   const res={t,face,normal,gap:Math.max(0,hit.gap),assisted:needMargin,headToward,ball:hit.b,head:hit.geo.head,geo:hit.geo};
    if(headToward<p.headMin){Object.assign(out,res,{status:'gesture'});out.reasons.push('tamis immobile ou en recul (vitesse vers la balle '+headToward.toFixed(2)+' m/s < '+p.headMin+')');return out;}
    return Object.assign(out,res,{status:'contact'});
   }

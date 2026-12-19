@@ -71,16 +71,19 @@ async function server(t){
  return {app,post,admin,token};
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// Wait for the server's decision itself (≤ 800 ms) rather than a fixed delay: under CPU load the test's own requests are slow.
+const decided=async(app,n=1)=>{for(let k=0;k<80&&app.contact.decisions.length<n;k++)await wait(10);};
 test('A04 routes red→green: the published contact event carries the exact centre and time (no 2.5 mm rounding) and the drawn geometry reference', async t=>{
  const {app,post,admin,token}=await server(t),Lr=app.g.depths[0];
  app.g.ball={x:Lr+12+300*.12,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};app.g.phase='playing';
  for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}
- const e=app.contact.ball.at(-1),tc=e.t-15,dt=(tc-e.t)/1000,bx=e.x+e.vx*dt,bz=e.z+e.vz*dt-GRAVITY*dt*dt/2,Zp=(480-bx)/40+R,za=(480-Lr)/40;
- const head=tt=>[0,bz/40,Zp-3*(tt-tc)/1000],arm=[];for(let tt=tc-90;tt<=e.t;tt+=33){const H=head(tt),w=[H[0],H[1]-.482,H[2]];arm.push({t:tt,wrist:[w[0],w[1],w[2]-za],elbow:[w[0],w[1]-.3,w[2]-za]});}
+ // Oracle from the last recorded tick BEFORE t_c (the server's own definition of the ball between ticks, see p163).
+ const last=app.contact.ball.at(-1),tc=last.t-15,e=app.contact.ball.filter(b=>b.epoch===last.epoch&&b.t<=tc).at(-1)??last,dt=(tc-e.t)/1000,bx=e.x+e.vx*dt,bz=e.z+e.vz*dt-GRAVITY*dt*dt/2,Zp=(480-bx)/40+R,za=(480-Lr)/40;
+ const head=tt=>[0,bz/40,Zp-3*(tt-tc)/1000],arm=[];for(let tt=tc-90;tt<=last.t;tt+=33){const H=head(tt),w=[H[0],H[1]-.482,H[2]];arm.push({t:tt,wrist:[w[0],w[1],w[2]-za],elbow:[w[0],w[1]-.3,w[2]-za]});}
  await post('/api/swing',{token,aim:0,power:.5,requestId:'00112233aabbccdd',at:tc-60,clock:{offset:0,rtt:2}});
  await post('/api/body',{admin,position:0,depth:0,hand:'right',at:1,arm});
  await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});
- await wait(60);
+ await decided(app);await wait(20);
  const ev=app.g.contactEvent,c=app.contact.ball.find(b=>b.epoch===app.contact.decisions.at(-1)?.epoch&&b.t===app.contact.decisions.at(-1)?.t);
  assert.ok(ev&&c,JSON.stringify({ev,dec:app.contact.decisions.at(-1)}));
  assert.equal(ev.t,c.t,'exact contact time');assert.equal(ev.x,c.x);assert.equal(ev.y,c.y);assert.equal(ev.z,c.z);
@@ -92,4 +95,19 @@ test('A05 routes red→green: « Retour » clears a contact accepted between two
  const {app,post,admin}=await server(t);
  app.contact.accepted={c:{requestId:'x'},r:{t:1}};await post('/api/practice',{admin,action:'stop'});
  assert.equal(app.contact.accepted??null,null);
+});
+
+test('Version proof: /api/health names the served commit, its local changes and start time (shown on TV and phone)', async t=>{
+ const {app}=await server(t);const base='http://127.0.0.1:'+app.server.address().port,h=await (await fetch(base+'/api/health')).json();
+ assert.match(h.build.commit,/^([0-9a-f]{7}|inconnu)$/);assert.equal(typeof h.build.dirty,'boolean');assert.ok(!Number.isNaN(Date.parse(h.build.started)));
+ assert.equal(h.build.id,h.build.commit+(h.build.dirty?'+modifié':'')+'@'+h.build.started);
+ for(const [f,id] of [['play.html','staleBanner'],['play.html','buildInfo'],['controller.html','staleBanner'],['controller.html','buildInfo']])assert.match(await (await fetch(base+'/'+(f==='play.html'?'play':'controller'))).text(),new RegExp('id="'+id+'"'),f);
+});
+
+test('Load (0115-G point 2, found by the flaky route test): a tick capped at 50 ms is not ballistic in wall time — the resolver never reads the ball inside it, and it is not a new ball path', async ()=>{
+ const {ballAt}=await import('../public/contact-resolver.js');
+ const ball=[{t:1000,x:600,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,epoch:1},{t:1080,x:585,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,epoch:1,capped:true},{t:1113,x:575.1,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,epoch:1}];
+ assert.equal(ballAt(1040,{ball,epoch:1}),null,'inside the capped interval');
+ close(ballAt(1100,{ball,epoch:1}).x,585-300*.020,1e-9,'after it, ballistic again from the capped tick');
+ assert.equal(ballAt(1100,{ball,epoch:2}),null,'never across an epoch');
 });

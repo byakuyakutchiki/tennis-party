@@ -14,9 +14,11 @@ export function pushBall(v,t,p){if(!fin(t))return;const last=v.balls.at(-1);if(l
 export function pushAnchor(v,t,paddle,depth){if(!fin(t)||!fin(paddle))return;const last=v.anchors.at(-1);if(last&&t<=last.t)return;v.anchors.push({t,paddle,depth});trim(v.anchors,t,v.span);}
 export function pushPose(v,t,pose){if(!fin(t))return;const last=v.poses.at(-1);if(last&&t<=last.t)return;v.poses.push({t,pose:pose??null});trim(v.poses,t,v.span);}
 // Server contact event {seq, t, x, y, z}: the outgoing path starts at the ball centre at t_c.
+// 0117-G: an event received BEFORE the screen reaches t_c becomes the pending impact (one frame will be shown exactly at
+// t_c); received after, it is a counted violation and no impact frame is ever shown for it.
 export function applyContact(v,ev){
- if(!ev||ev.seq===v.seq||!fin(ev.t))return false;v.seq=ev.seq;
- if(ev.t<=v.lastT)v.violations++;// the screen already showed t_c: delivery too late (budget is not a guarantee)
+ if(!ev||ev.seq===v.seq||!fin(ev.t))return false;v.seq=ev.seq;v.accepted=(v.accepted??0)+1;
+ if(ev.t<=v.lastT)v.violations++;else v.impact=ev;
  v.balls=v.balls.filter(b=>b.t<ev.t);v.balls.push({t:ev.t,p:{x:ev.x,y:ev.y,z:ev.z}});return true;
 }
 function around(list,T){let a=null,b=null;for(const s of list){if(s.t<=T)a=s;else{b=s;break;}}return {a,b};}
@@ -29,4 +31,9 @@ export function poseAt(v,T){const {a,b}=around(v.poses,T);if(!a?.pose)return nul
  return out;}
 // One displayed frame: T_vue never goes back; the ball shown and the distance from the previous frame (the per-frame
 // displacement is compared by the caller to the authoritative trajectory, not to a raw threshold).
-export function presentAt(v,now,D){const T=Math.max(now-D,v.lastT),ball=ballAt(v,T);v.lastT=T;return {T,ball,anchor:anchorAt(v,T),pose:poseAt(v,T)};}
+// When the display time crosses a pending impact, THIS frame is taken exactly at t_c (everything at the same instant);
+// the next frame resumes at now − D. The caller clears v.impact once the frame is really drawn (or counts it as missing).
+export function presentAt(v,now,D){
+ const desired=Math.max(now-D,v.lastT),ev=v.impact,hit=ev&&v.lastT<ev.t&&ev.t<=desired,T=hit?ev.t:desired;
+ if(ev&&!hit&&ev.t<=v.lastT){v.impact=null;v.impactMissed=(v.impactMissed??0)+1;}
+ const ball=ballAt(v,T);v.lastT=T;return {T,ball,anchor:anchorAt(v,T),pose:poseAt(v,T),impact:hit?ev:null};}
