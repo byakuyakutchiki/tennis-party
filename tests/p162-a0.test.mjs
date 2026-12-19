@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHistory,racketFrame,racketSample,validUncertainty,slerp,trackRacket} from '../public/sync-diag.js';
 import {sweepContact,createPassTracker} from '../public/string-contact.js';
-import {createStats,createCoverage,createMonotonic,observedProvenance,BUDGETS,statText} from '../public/timeline.js';
+import {createStats,createCoverage,createMonotonic,observedProvenance,BUDGETS,statText,quantile,coverageText} from '../public/timeline.js';
 
 const close=(a,b,e=1e-9)=>assert.ok(Math.abs(a-b)<=e,a+' ≠ '+b);
 const FLAT={head:[0,0,0],u:[1,0,0],axis:[0,1,0],v:[0,0,1]};
@@ -62,17 +62,18 @@ test('A1: slerp — endpoints, unit norm, shortest arc', ()=>{
  const neg=slerp(a,b.map(v=>-v),.5);close(Math.abs(2*Math.acos(Math.abs(neg[0]))*180/Math.PI),45,1e-9);
 });
 
-test('A4: a ball still closing in on the bed at the last observed step makes a miss UNOBSERVABLE, not « raté »', ()=>{
- const R=.05,ball=t=>[0,.5,.6-.002*t];// passes beside the bed (y=.5 > STRING_B), still approaching in n
- const ended=sweepContact({from:0,to:200,eventAt:233,radius:R,sample:t=>({ball:ball(t),geo:FLAT})});
- assert.equal(ended.status,'unobservable');assert.match(ended.reasons[0],/fin du passage non observée \(33 ms\)/);
- // A remainder shorter than one 5 ms step is not an unknown interval.
- assert.equal(sweepContact({from:0,to:200,eventAt:203,radius:R,sample:t=>({ball:ball(t),geo:FLAT})}).status,'miss');
- // Without a closing event (legacy call) the verdict is unchanged.
- assert.equal(sweepContact({from:0,to:200,radius:R,sample:t=>({ball:ball(t),geo:FLAT})}).status,'miss');
- // Ball already moving AWAY at the end: the closest approach is inside the observed interval, the miss stands.
- const away=t=>[0,.5,Math.abs(.2-.002*t)+.1];
- const ok=sweepContact({from:0,to:200,eventAt:233,radius:R,sample:t=>({ball:away(t),geo:FLAT})});assert.equal(ok.status,'miss');close(ok.tail,33,1e-9);
+test('A4 (0107-G): unknown final interval — a miss stands only if the ball could not reach the bed even at the maximal relative speed', ()=>{
+ const R=.05,run=(ball,eventAt)=>sweepContact({from:0,to:200,eventAt,radius:R,sample:t=>({ball:ball(t),geo:FLAT})});
+ const near=t=>[0,.5,.6-.002*t];// beside the bed, 34 cm away at the last step: reachable in 33 ms at 60 m/s
+ const ended=run(near,233);assert.equal(ended.status,'unobservable');assert.ok(ended.reasons[0].startsWith('fin du passage non observée (33 ms) : contact encore possible (balle à 34 cm'),ended.reasons[0]);
+ assert.equal(run(near,203).status,'miss','a remainder shorter than one 5 ms step is not an unknown interval');
+ assert.equal(run(near).status,'miss','legacy call without closing event: unchanged');
+ // 0107-G: an earlier closest approach does NOT prove the ball cannot come back to the bed in the missing tail.
+ const away=t=>[0,.5,Math.abs(.2-.002*t)+.1];assert.equal(run(away,233).status,'unobservable');
+ // Far ball (2.8 m from the bed > 60 m/s × 33 ms = 1.98 m): the miss is proven.
+ const far=t=>[0,3,.6-.002*t],ok=run(far,233);assert.equal(ok.status,'miss');close(ok.tail,33,1e-9);
+ // Trailing hole without closing event: same bound.
+ const hole=sweepContact({from:0,to:200,radius:R,sample:t=>t>150?null:{ball:near(t),geo:FLAT}});assert.equal(hole.status,'unobservable');
 });
 
 test('A4: the pass tracker output is unchanged (to = last incoming sample); the page adds the closing time', ()=>{
@@ -81,12 +82,32 @@ test('A4: the pass tracker output is unchanged (to = last incoming sample); the 
  assert.deepEqual(tr.update(st,1066,0,{endAt:1033}),{id:1,from:1000,to:1033,engine:null});
 });
 
-test('A0: memory-only statistics — unknown values are counted, quantiles exact, coverage per budget, monotonic check', ()=>{
- const s=createStats();for(const v of [10,20,30,40,50,60,70,80,90,100])s.add('x',v);s.add('x',NaN);s.unknown('x');
- assert.deepEqual(s.summary('x'),{n:10,unknown:2,p50:50,p95:90,max:100});
- assert.equal(statText(s.summary('y')),'non mesuré');assert.match(statText(s.summary('x')),/^50 \/ 90 \/ 100 ms \(n 10, inconnus 2\)$/);
- // Racket observed only up to 60 ms in the past (newer frames not arrived): budgets ≥ 66 cover, smaller do not.
- const c=createCoverage(BUDGETS);for(let t=1000;t<1100;t+=10)c.frame(t,x=>x<=t-60);
- assert.deepEqual(c.summary().map(x=>[x.budget,x.observed]),[[0,0],[33,0],[66,1],[100,1],[150,1]]);
+test('A0 (0107-G): conservative quantile, unknown and negative in the SAME window, coverage with what is missing', ()=>{
+ assert.equal(quantile([30,500],.95),500,'0107-G reproduction: p95 of [30, 500] is 500, not 30');assert.equal(quantile([30,500],.5),30);
+ const s=createStats();for(const v of [10,20,30,40,50,60,70,80,90,100])s.add('x',v);s.add('x',NaN);s.unknown('x');s.add('x',-4);
+ assert.deepEqual(s.summary('x'),{n:10,unknown:2,negative:1,p50:50,p95:100,max:100});
+ assert.equal(statText(s.summary('y')),'non mesuré');assert.equal(statText(s.summary('x')),'50 / 100 / 100 ms (n 10, inconnus 2, négatifs (horloge incohérente) 1)');
+ const w=createStats({max:3});for(const v of [1,NaN,2,3])w.add('k',v);assert.deepEqual(w.summary('k'),{n:2,unknown:1,negative:0,p50:2,p95:3,max:3},'one window for valid and unknown');
+ s.clear();assert.deepEqual(s.summary('x'),{n:0,unknown:0,negative:0},'a new measurement period starts from zero');
+ const c=createCoverage(BUDGETS);for(let t=1000;t<1100;t+=10)c.frame(t,x=>x<=t-60?'observed':x<=t-30?'orientation':'bras');
+ assert.deepEqual(c.summary().map(x=>[x.budget,x.observed,x.frames]),[[0,0,10],[33,0,10],[66,10,10],[100,10,10],[150,10,10]]);
+ assert.deepEqual(c.summary()[0].missing,{bras:10});assert.deepEqual(c.summary()[1].missing,{orientation:10});
+ assert.ok(coverageText(c.summary()).startsWith('0 ms : 0/10 (0 %) — manque bras 10 · 33 ms : 0/10 (0 %) — manque orientation 10 · 66 ms : 10/10 (100 %)'),coverageText(c.summary()));
+ c.clear();assert.equal(c.frames(),0);
  const m=createMonotonic();assert.equal(m.check(10),true);assert.equal(m.check(10),false);assert.equal(m.check(9),false);assert.equal(m.check(11),true);assert.equal(m.bad(),2);
 });
+
+test('A1 (0107-G): no « exact » across a loss or from a later sample; strict causal read refuses unknown reception; recentring', ()=>{
+ const l=createHistory();l.push(100,[0],{received:120});l.push(120,null,{received:130});l.push(140,[4],{received:150});
+ assert.equal(l.sample(139.5,{asOf:200}),null,'0107-G reproduction: loss in progress, the 140 sample is not exact at 139.5');
+ const h=createHistory();h.push(100,[0]);h.push(140,[4]);
+ assert.equal(h.sample(139.5).provenance,'interpolated','a sample 0.5 ms LATER is never exact');assert.equal(h.sample(140).provenance,'exact');
+ assert.equal(h.sample(130,{asOf:90}),null,'0107-G reproduction: reception unknown → refused in a causal read');
+ assert.equal(h.sample(130,{asOf:1e9}),null,'unknown reception stays unknown whatever asOf');
+ assert.equal(h.sample(130).provenance,'interpolated','non-causal read (diagnostic after the fact) unchanged');
+ const s=Math.SQRT1_2,r=createHistory(),st={grip:null};
+ trackRacket(r,{q:[1,0,0,0],grip:0,at:120,sensed:100,uncertainty:5},120,st,125);trackRacket(r,{q:[s,0,0,s],grip:1,at:160,sensed:140,uncertainty:5},160,st,165);
+ const after=racketSample(r,135);assert.equal(after.provenance,'future','a new grip epoch (Recentrer) cleared the older orientation: only the later one is left, never a measure');assert.equal(observedProvenance(after.provenance),false);
+ assert.equal(r.sample(140,{asOf:164}),null,'received by this page at 165, not at the snapshot time 160');assert.equal(r.sample(140,{asOf:165}).provenance,'exact');
+});
+

@@ -55,8 +55,10 @@ export function sweepContact({from,to,sample,radius,step=STEP_MS,eventAt=null}){
  if(uncertain){out.reasons.push(uncertain);return out;}
  if(out.observed<MIN_OBSERVED){out.reasons.push('suivi trop incomplet ('+Math.round(out.observed*100)+' % du passage)');return out;}
  if(best.unlinked){out.reasons.push('approche la plus proche juste après une perte de suivi');return out;}
- const tail=fin(eventAt)?Math.max(0,eventAt-last.t):0;out.tail=tail;
- if(seen>1&&best.t===last.t&&(tail>step||holeStart!==null)){out.reasons.push('fin du passage non observée ('+Math.round(Math.max(tail,to-last.t))+' ms) : la balle se rapprochait encore du tamis');return out;}
+ // 0107-G: unknown final interval (closing event after the last observed step, or a trailing hole). A miss is kept only
+ // if the ball could NOT reach the bed in that time even at the maximal relative speed; otherwise it is unknown.
+ const tail=fin(eventAt)?Math.max(0,eventAt-last.t):0,unknown=Math.max(tail,holeStart!==null?to-last.t:0);out.tail=tail;
+ if(unknown>step&&last.d<=MAX_REL_SPEED*unknown/1000){out.reasons.push('fin du passage non observée ('+Math.round(unknown)+' ms) : contact encore possible (balle à '+Math.round(last.d*100)+' cm du tamis à la dernière mesure)');return out;}
  Object.assign(out,{status:best.d<=NEAR_M?'near':'miss',t:best.t,distance:best.d,at:{x:best.x,y:best.y,n:best.n}});
  return out;
 }

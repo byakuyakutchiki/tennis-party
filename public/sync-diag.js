@@ -35,18 +35,19 @@ export function createHistory({span=3000,max=600}={}){
    return {value:lerpValue(a.value,b.value,(t-a.t)/(b.t-a.t)),gap,extrapolated:false};
   },
   // 0103-G / A1: read with PROVENANCE, never a future sample passed off as a measure. `at` above is unchanged for
-  // its existing consumers. Only samples already received at `asOf` exist (when both are known).
-  // provenance: 'exact' (a real sample within EXACT_MS), 'interpolated' (two real samples around t, no loss between
-  // them, at most `link` ms apart, nearest within maxGap), 'held' (only an EARLIER sample within maxGap: its age is
-  // returned) or 'future' (only a LATER one: never a measure at t). null when nothing usable.
+  // its existing consumers.
+  // provenance: 'exact' (a real sample AT or at most EXACT_MS BEFORE t — never a later one), 'interpolated' (two real
+  // samples around t, no loss between them, at most `link` ms apart, nearest within maxGap), 'held' (only an EARLIER
+  // sample within maxGap: its age is returned) or 'future' (only a LATER one: never a measure at t). null when nothing
+  // usable, and always between a loss and the next real sample (0107-G: a loss is checked first).
+  // Strict causal read (asOf given): a real sample exists only if its reception time is KNOWN and ≤ asOf (a sample
+  // without reception time is refused); loss markers are always kept, so nothing is interpolated across them.
   sample(t,{maxGap=40,link=2*maxGap,asOf=null,interpolate=lerpValue}={}){
-   if(!fin(t))return null;const known=s=>!(fin(asOf)&&fin(s.received)&&s.received>asOf);
+   if(!fin(t))return null;const known=s=>s.value===null||!fin(asOf)||fin(s.received)&&s.received<=asOf;
    let a=null,b=null;for(const s of items){if(!known(s))continue;if(s.t<=t)a=s;else{b=s;break;}}
    const real=s=>s&&s.value!==null;
-   if(real(a)&&t-a.t<=EXACT_MS)return {value:a.value,gap:t-a.t,provenance:'exact'};
-   if(real(b)&&b.t-t<=EXACT_MS)return {value:b.value,gap:b.t-t,provenance:'exact'};
-   // After a loss and before the next real sample: unobserved (no 'future' either).
    if(a&&a.value===null)return null;
+   if(real(a)&&t-a.t<=EXACT_MS)return {value:a.value,gap:t-a.t,provenance:'exact'};
    if(real(a)&&real(b)&&b.t-a.t<=link&&Math.min(t-a.t,b.t-t)<=maxGap)return {value:interpolate(a.value,b.value,(t-a.t)/(b.t-a.t)),gap:Math.min(t-a.t,b.t-t),provenance:'interpolated'};
    if(real(a)&&t-a.t<=maxGap)return {value:a.value,gap:t-a.t,provenance:'held'};
    if(real(b)&&b.t-t<=maxGap)return {value:b.value,gap:b.t-t,provenance:'future'};
@@ -69,9 +70,10 @@ export function slerp(a,b,k){
 // the last orientation is never reused across it. A new grip epoch (Recentrer) clears older frames.
 // Each frame keeps its provenance: timed = dated by the phone sensor (else server arrival time) and
 // the clock uncertainty of that date (0083-G: provenance must not be lost).
-export function trackRacket(history,rk,t,state){
+// received (0107-G): when THIS page got the snapshot, on the server clock (not the snapshot time t); omitted = unknown.
+export function trackRacket(history,rk,t,state,received){
  if(rk&&Array.isArray(rk.q)){if(rk.grip!==state.grip){state.grip=rk.grip;history.clear();}const timed=Number.isFinite(rk.sensed);
-  return history.push(timed?rk.sensed:rk.at,{q:rk.q,timed,uncertainty:timed&&validUncertainty(rk.uncertainty)?rk.uncertainty:null},{received:t});}
+  return history.push(timed?rk.sensed:rk.at,{q:rk.q,timed,uncertainty:timed&&validUncertainty(rk.uncertainty)?rk.uncertainty:null},{received});}
  return history.push(t,null);
 }
 // A1: phone frame AT t for the contact diagnostic, with provenance. Between two dated samples the quaternion is
