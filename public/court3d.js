@@ -1,6 +1,6 @@
 import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,compactAthleteWorld,idlePose,drawRacket} from './athlete3d.js';
 import {skinBuffers,skinMatrices,athletePalette,SKIN_BONES} from './athlete-model.js';
-import {roomLine,heldBall} from './room-rules.js';
+import {roomLine,heldBall,roomBase,BASELINE_HALF,SERVICE_HALF,BALL_SIZES} from './room-rules.js';
 import {windowBounds,strikeWindow} from './strike-window.js';
 const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],X=[1,0,0],Y=[0,1,0],Z=[0,0,1];
 const matMul=(a,b)=>Array.from({length:16},(_,i)=>{const c=i>>2,r=i%4;return [0,1,2,3].reduce((s,k)=>s+a[k*4+r]*b[c*4+k],0);});
@@ -9,8 +9,11 @@ export function lookAt(eye,target){const z=unit(sub(eye,target)),x=unit(cross(Y,
 export const courtPoint=(x,y,z=0)=>[(y-270)/40,z/40,(480-x)/40];
 // Follow depth with a consistent shoulder/back view; partial lateral follow
 // keeps actual left/right motion apparent against the fixed court markings.
+// P1.6a: the framing is anchored on the player's DEFAULT position (1 m behind the real baseline), so the
+// player is framed exactly as before; only the court in front of him is longer.
+const HOME=(480-roomBase(0))/40;
 export function roomView(anchor,side,aspect){
- const cameraX=anchor[0]*.56,depthAnchor=side*8.5+(anchor[2]-side*8.5)*.68,eye=[cameraX,3.05,depthAnchor+side*6.35];
+ const cameraX=anchor[0]*.56,depthAnchor=side*HOME+(anchor[2]-side*HOME)*.68,eye=[cameraX,3.05,depthAnchor+side*6.35];
  const target=[cameraX,.10,depthAnchor-side*5];
  const fov=aspect<1.2?Math.min(1.05,.78*1.2/aspect):.78;
  return {eye,vp:matMul(perspective(fov,aspect,.1,65),lookAt(eye,target))};
@@ -74,15 +77,17 @@ export function createCourtRenderer(canvas){
  const r={ellipsoid:(p,s,c,a)=>shape(ballMesh,p,s,c,a),tube:(p,s,c,n,ref)=>draw(upload(dyn,tubeGeometry(p,s,n,ref),true),I,ident3,c),segment:(a,b,ra,rb,c)=>{const axis=unit(sub(b,a)),u=unit(cross(axis,Math.abs(axis[1])>.9?X:Y)),v=cross(axis,u);shape(ballMesh,mul(add(a,b),.5),[ra,Math.hypot(...sub(b,a))*.5,rb],c,[u,axis,v]);}};
  const box=(p,s,c)=>shape(boxMesh,p,s,c);
  function line(x1,y1,x2,y2,c='#d9e8e4'){const a=courtPoint(x1,y1,.15),b=courtPoint(x2,y2,.15);box(mul(add(a,b),.5),[Math.abs(a[0]-b[0])/2+.024,.012,Math.abs(a[2]-b[2])/2+.024],c);}
- function court(side){box([0,-.31,0],[24,.15,26],'#263744');box([0,-.095,0],[7.25,.05,12.5],'#1b666b');box([0,-.012,0],[5.375,.012,10.05],'#297886');for(const y of [55,485])line(80,y,880,y);for(const x of [80,880,280,680,480])line(x,55,x,485);line(280,270,680,270);
-  for(const s of [-1,1]){box([s*7.9,.45,0],[.22,.45,13],'#263b4a');for(let i=0;i<4;i++){box([s*(8.4+i*.88),.25+i*.27,0],[.43,.25+i*.27,13],'#344958');for(let j=-11;j<=11;j+=2)box([s*(8.3+i*.88),.58+i*.54,j],[.27,.14,.7],i%2?'#41596a':'#2e4657');}}
-  for(const s of [-side]){box([0,2.1,s*14],[12,2.1,.16],'#233745');box([0,.52,s*13.78],[12,.52,.06],'#182e3c');box([0,1.08,s*13.7],[12,.035,.03],'#6c9c9b');for(let j=-9;j<=9;j+=3){box([j,2.7,s*13.65],[.97,.65,.035],'#2d4a59');box([j,3.57,s*13.72],[.95,.055,.09],'#c4e0e1');}}
+ // P1.6a: real length (23.77 m), baselines at 480 ∓ 475, service lines at 480 ∓ 256; run-off and stands follow.
+ const B0=480-BASELINE_HALF,B1=480+BASELINE_HALF,S0=480-SERVICE_HALF,S1=480+SERVICE_HALF,L=BASELINE_HALF/40,W=L+6;
+ function court(side){box([0,-.31,0],[24,.15,W+4],'#263744');box([0,-.095,0],[7.25,.05,L+5.5],'#1b666b');box([0,-.012,0],[5.375,.012,L+.4],'#297886');for(const y of [55,485])line(B0,y,B1,y);for(const x of [B0,B1,S0,S1,480])line(x,55,x,485);line(S0,270,S1,270);
+  for(const s of [-1,1]){box([s*7.9,.45,0],[.22,.45,W],'#263b4a');for(let i=0;i<4;i++){box([s*(8.4+i*.88),.25+i*.27,0],[.43,.25+i*.27,W],'#344958');for(let j=-15;j<=15;j+=2)box([s*(8.3+i*.88),.58+i*.54,j],[.27,.14,.7],i%2?'#41596a':'#2e4657');}}
+  for(const s of [-side]){box([0,2.1,s*(W+1)],[12,2.1,.16],'#233745');box([0,.52,s*(W+.78)],[12,.52,.06],'#182e3c');box([0,1.08,s*(W+.7)],[12,.035,.03],'#6c9c9b');for(let j=-9;j<=9;j+=3){box([j,2.7,s*(W+.65)],[.97,.65,.035],'#2d4a59');box([j,3.57,s*(W+.72)],[.95,.055,.09],'#c4e0e1');}}
   // Real mesh net and posts: depth-tested with players and ball.
   for(const s of [-1,1])box([s*5.7,.52,0],[.045,.52,.045],'#b5c3c6');box([0,.94,0],[5.7,.027,.027],'#e8eede');
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
  const strokes=[null,null];let lastState=null,receivedAt=0;
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now()}={}){
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible}={}){
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
@@ -100,7 +105,7 @@ export function createCourtRenderer(canvas){
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
-  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const p=courtPoint(b.x,b.y,Math.max(4,b.z??8));r.ellipsoid([p[0],.027,p[2]],[.12,.01,.12],'#294e49');r.ellipsoid(p,[.10,.10,.10],'#d2f53d');}
+  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');}
   return diagnostic;
  }
  return {render};

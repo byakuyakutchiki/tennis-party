@@ -7,7 +7,9 @@ import {floorPoint,stableFloor,calibrateFloor,createRoomTracker,compactPoint,com
 import {createPosePipeline} from './pose-pipeline.js';
 import {createCourtRenderer,courtPoint} from './court3d.js';
 import {strikeWindow} from './strike-window.js';
-import {placeRoom,roomLine} from './room-rules.js';
+import {placeRoom,roomLine,roomBase,BALL_SIZES} from './room-rules.js';
+// P1.6a: one ball radius (metres) for the render and the string-bed diagnostic.
+const ballRadius=()=>BALL_SIZES[$('ballSize').value]??BALL_SIZES.visible;
 import {compactAthleteWorld,athleteWorld,racketGeometry} from './athlete3d.js';
 import {racketAxes} from './pose.js';
 import {createHistory,toServer,contactEstimate,contactText,trackRacket,racketFrame} from './sync-diag.js';
@@ -16,12 +18,13 @@ import {PILOT,DRILL_CUES,FED,STROKE_LABELS,drillWindow,drillPhase,feedAt,trialOu
 import {createBodyRecorder} from './body-rec.js';
 import {createClockSync,fetchServerTime} from './clock.js';
 import {createTraining,trainingChecks,diagnoseNone,TRAINING_NAMES} from './training.js';
+import {sweepContact,createPassTracker,contactLine} from './string-contact.js';
 const $=id=>document.getElementById(id),video=$('video'),ctx=$('preview').getContext('2d'),overlay=$('joints'),overlayCtx=overlay.getContext('2d'),captureCanvas=document.createElement('canvas'),tracker=createRoomTracker(),compactTracker=createCompactTracker(),display=createDisplayPose({hold:150}),clock=createClockSync({fetchTime:fetchServerTime});
 let host=null,state=null,connected=false,gen=0,stream=null,pipeline=null,active=false,starting=false,cal=null,rigCal=null,neutral=null,calibration=null,points=null,rawWorld=null,tracked=null,pose=null,lastSeen=-Infinity,lastSent=-Infinity,sending=false,serverLost=true,recording=false,recordBusy=false,beat=0,renderer=null,previousInference=0,fps=0,lastSync=0,compactObserved=null;
 // P1.4: bounded histories on the SERVER clock. Diagnostic and display only: never an engine input.
 const hands=createHistory({span:4000}),anatomy=createHistory({span:4000}),balls=createHistory({span:4000}),rackets=createHistory({span:4000}),phases=createHistory({span:8000});
 const seenSwings=new Set(),seenGestures=new Set(),pendingGestures=[],latency={camera:[],swing:[],gesture:[]};
-let classRef=null,frameMeta=null,strokeShown=-Infinity,primed=false,drill=null,lastCut=0,drillFlash=null;
+let classRef=null,frameMeta=null,strokeShown=-Infinity,stringShown=-Infinity,primed=false,drill=null,lastCut=0,drillFlash=null;
 // P1.5 solo training (no recording needed). lastActivity: server time of the last gesture or swing (rest detection).
 let training=null,trainKind='forehand',lastActivity=-Infinity,audio=null;
 const keep=(a,v)=>{a.push(v);if(a.length>300)a.shift();},quant=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return Math.round(s[Math.floor((s.length-1)*p)]);};
@@ -47,11 +50,24 @@ $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():docum
 $('feed').onclick=()=>{const why=feedBlock();if(why){notice('Présenter une balle : '+why);return;}post('/api/room-feed').catch(e=>notice(e.message));};
 // P1.4: server-clock samples of ball, racket frame and game context; new timed swings and gestures.
 const racketGrip={grip:null};
+// P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
+// nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
+const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;
+function stringSample(t){const b=balls.at(t,{maxGap:60}),w=hands.at(t,{maxGap:80}),q=racketFrame(rackets,t);
+ // An undated phone orientation (arrival time only) is not precise enough for a contact: unobserved.
+ if(!b||!w||!q||!q.timed)return null;
+ return {ball:b.value,geo:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,racketAxes(q.q,side()))};}
+function stringCheck(){
+ const now=serverNow();if(!pendingPass||now===null||now<pendingPass.to+250)return;const p=pendingPass;pendingPass=null;const pc=clock.get();
+ const c=pc&&pc.rtt/2<=40?sweepContact({from:p.from,to:p.to,radius:ballRadius(),sample:stringSample}):{status:'unobservable',reasons:['horloge PC imprécise : caméra et balle non alignées']};
+ const k=c.status+(p.engine==='return'?'+':'-');stringTally[k]=(stringTally[k]??0)+1;const n=s=>(stringTally[s+'+']??0)+(stringTally[s+'-']??0);
+ text('stringContact',contactLine(c,p.engine)+'\nCette page : touché '+n('contact')+' (dont renvoyées '+(stringTally['contact+']??0)+') · frôlé '+n('near')+' · raté '+n('miss')+' (dont renvoyées '+(stringTally['miss+']??0)+') · non observable '+n('unobservable'));$('stringContact').hidden=false;stringShown=performance.now();}
 function onState(s){
  if(!Number.isFinite(s.t))return;
  if(training&&!s.training){training=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');trainStatus('Entraînement arrêté (nouvelle partie).',true);}const h=s.aiSlot===0?1:0;
  phases.push(s.t,[s.phase==='ready'&&s.serve===h?1:0]);
- if(s.placement==='room'&&s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(4,s.ball.z??8)));
+ if(s.placement==='room'&&s.phase==='playing'&&Number.isFinite(s.ballAt))balls.push(s.ballAt,courtPoint(s.ball.x,s.ball.y,Math.max(ballRadius()*40,s.ball.z??8)));
+ if(s.placement==='room'){const done=passes.update(s,Number.isFinite(s.ballAt)&&s.phase==='playing'?s.ballAt:s.t,h);if(done)pendingPass=done;}
  // A new centring (grip epoch) invalidates every older racket orientation.
  trackRacket(rackets,s.diag?.racket?.[h]??null,s.t,racketGrip);
  for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h)onSwing(w);}
@@ -63,7 +79,7 @@ function onSwing(w){
  if(Number.isFinite(w.detect)){const l=w.arrival-w.detect;keep(latency.swing,l);text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : détection téléphone → serveur '+Math.round(l)+' ms ±'+Math.round(w.uncertainty)+' · médiane '+quant(latency.swing,.5)+' ms');}
  else text('timing','Frappe ('+(reasonText[w.reason]??w.reason)+') : heure de détection non transmise (horloge du téléphone absente)');
  drillAttach('swings',{t:w.detect??w.arrival,reason:w.reason,requestId:w.requestId,knownAt:w.arrival});
- lastActivity=Math.max(lastActivity,w.arrival);training?.swing({requestId:w.requestId,reason:w.reason});
+ lastActivity=Math.max(lastActivity,w.arrival);training?.swing({requestId:w.requestId,reason:w.reason});passes.swing(w.reason,w.arrival);
 }
 // Racket head on the court at server time t, from the camera wrist/elbow and the phone frame at that time.
 const heads={at(t,o){const w=hands.at(t,o);if(!w)return null;const q=racketFrame(rackets,t),axes=q?racketAxes(q.q,side()):null;return {value:racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),state?.poses?.[human()]?.angle??0,axes).head,gap:w.gap,source:axes?'phone':'forearm',...(q?{racketAgeMs:q.ageMs,racketTimed:q.timed,racketUncertainty:q.uncertainty}:{})};}};
@@ -158,9 +174,9 @@ $('trainStart').onclick=async()=>{
  if(bad){trainStatus('Impossible de démarrer : '+bad.fail+' — '+bad.action+'.',true);return;}
  // Free training never runs during a recording (the recording is not stopped for the player: he decides).
  if(recording){trainStatus('Impossible de démarrer : enregistrement PC en cours — clique « Arrêter l’enregistrement » pour t’entraîner sans enregistrer.',true);return;}
- try{await clock.sync();await post('/api/practice',{action:'start',kind:trainKind,ball});training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
+ try{await clock.sync();await post('/api/practice',{action:'start',kind:trainKind,ball,slow:ball&&$('trainSlow').checked});training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
   // The panel folds away: only the progress button stays, so nothing covers the court or the cue.
-  $('trainPanel').hidden=true;trainStatus(TRAINING_NAMES[trainKind]+(ball?' avec balle':' sans balle')+' : attends « '+(ball?(trainKind==='serve'?'SERS !':'BALLE !'):'FAIS UN '+TRAINING_NAMES[trainKind])+' » sur la TV.');controls();}
+  $('trainPanel').hidden=true;trainStatus(TRAINING_NAMES[trainKind]+(ball?(ball&&$('trainSlow').checked?' avec balle lente':' avec balle'):' sans balle')+' : attends « '+(ball?(trainKind==='serve'?'SERS !':'BALLE !'):'FAIS UN '+TRAINING_NAMES[trainKind])+' » sur la TV.');controls();}
  catch(e){trainStatus('Impossible de démarrer : '+e.message,true);}};
 $('trainAgain').onclick=()=>{if(!training)return;training.restart();lastActivity=serverNow()??-Infinity;trainStatus('On recommence : '+TRAINING_NAMES[training.state.kind]+' 0/'+training.state.reps+'.');};
 // Retour ends the training on the server too; also after a page reload (state.training without a local exercise).
@@ -326,12 +342,14 @@ function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  const pc=clock.get(),cam=quant(latency.camera,.5);
  text('measures','Raquette : '+(racketNow()?'orientation du téléphone':'avant-bras (orientation du téléphone absente)')+' · horloge PC '+(pc?'±'+Math.round(pc.rtt/2)+' ms':'non synchronisée')+' · image caméra → analyse '+(cam===null?'non mesurée':cam+' ms (p95 '+quant(latency.camera,.95)+')')+(latency.gesture.length?' · geste affiché '+quant(latency.gesture,.5)+' ms après le pic':''));
  if(t-strokeShown>2500){$('stroke').hidden=true;$('contact').hidden=true;}
+ // The string-bed line stays a little longer (it arrives after the ball has passed), then frees the court.
+ if(t-stringShown>4000)$('stringContact').hidden=true;
  controls();
 }
-function loop(t){try{trainingTick();if(lastVisual)visualFps=visualFps*.92+.08*1000/Math.max(1,t-lastVisual);else visualFps=60;lastVisual=t;if(active)pipeline?.request(video,t,{capture:frameMeta?.captureTime??null});processGestures();if(drill&&!drill.finished&&!drill.busy&&t-(drill.tick??0)>250){drill.tick=t;drillStep();}if(active&&!recording&&t-lastSync>10000){lastSync=t;clock.sync();}pose=compact()?(t-lastSeen<250?compactObserved:null):display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
+function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visualFps*.92+.08*1000/Math.max(1,t-lastVisual);else visualFps=60;lastVisual=t;if(active)pipeline?.request(video,t,{capture:frameMeta?.captureTime??null});processGestures();if(drill&&!drill.finished&&!drill.busy&&t-(drill.tick??0)>250){drill.tick=t;drillStep();}if(active&&!recording&&t-lastSync>10000){lastSync=t;clock.sync();}pose=compact()?(t-lastSeen<250?compactObserved:null):display.sample(t).pose;if(!localLive(t))lose();sendBody(t);
  if(recording){rec.tick();if(t-beat>5000){beat=t;post('/api/trace',{on:true,beat:true}).catch(e=>{notice('Trace interrompue : '+e.message);stopRecording();});}if(t-lastSync>10000){lastSync=t;clock.sync();}}
  let renderState=state,renderTracking=live(t);
- if(state?.placement==='room'&&state.aiSlot===null&&localLive(t)){renderState={...state,aiSlot:1,players:['Aperçu de ton corps',null],paddles:[270,270],depths:[100,860]};placeRoom(renderState,0,tracked.x,tracked.z);renderTracking=true;}
- const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked,poseMode:mode,compact:compact(),racket:racketNow(),now:t});drawOverlay(mode==='athlete'?null:joints);if(t-lastUi>80){lastUi=t;updateUi(t);}
+ if(state?.placement==='room'&&state.aiSlot===null&&localLive(t)){renderState={...state,aiSlot:1,players:['Aperçu de ton corps',null],paddles:[270,270],depths:[roomBase(0),roomBase(1)]};placeRoom(renderState,0,tracked.x,tracked.z);renderTracking=true;}
+ const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked,poseMode:mode,compact:compact(),racket:racketNow(),now:t,ballRadius:ballRadius()});drawOverlay(mode==='athlete'?null:joints);if(t-lastUi>80){lastUi=t;updateUi(t);}
  }catch(e){camera('Erreur de suivi : '+e.message);stop();notice('Suivi interrompu : '+e.message);}requestAnimationFrame(loop);}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||starting))stop();});window.addEventListener('pagehide',()=>{if(host){navigator.sendBeacon('/api/body',new Blob([JSON.stringify({admin:host.admin,lost:true})],{type:'application/json'}));if(recording)navigator.sendBeacon('/api/trace',new Blob([JSON.stringify({admin:host.admin,on:false})],{type:'application/json'}));}stop();});controls();requestAnimationFrame(loop);

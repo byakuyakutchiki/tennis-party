@@ -13,5 +13,5 @@ export function strikeWindow(state,i){
   etaMs:active&&depth>DEPTH_REACH?(depth-DEPTH_REACH)/Math.abs(b.vx)*1000:null};
 }
 export function windowBounds(i,y,state){
- const x=state?roomLine(state,i):playerLine(i);return {near:Math.max(0,x-DEPTH_REACH),far:Math.min(960,x+DEPTH_REACH),left:Math.max(0,y-LATERAL_REACH),right:Math.min(540,y+LATERAL_REACH)};
+ const x=state?roomLine(state,i):playerLine(i),room=state?.placement==='room';return {near:room?x-DEPTH_REACH:Math.max(0,x-DEPTH_REACH),far:room?x+DEPTH_REACH:Math.min(960,x+DEPTH_REACH),left:Math.max(0,y-LATERAL_REACH),right:Math.min(540,y+LATERAL_REACH)};
 }
