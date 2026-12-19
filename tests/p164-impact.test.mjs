@@ -77,6 +77,9 @@ test('A04 routes red→green: the published contact event carries the exact cent
  const {app,post,admin,token}=await server(t),Lr=app.g.depths[0];
  app.g.ball={x:Lr+12+300*.12,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};app.g.phase='playing';
  for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}
+
+ // Plan only once the server has recorded ≥ 3 ticks of THIS ball in play (a slow CI runner may have recorded only one).
+ for(let k=0;k<100;k++){const l=app.contact?.ball?.at(-1);if(!app.contact||!app.g.training?.contact||app.contact.ball.filter(b=>b.epoch===l?.epoch&&b.phase==='playing').length>=3)break;await wait(10);}
  // Oracle from the last recorded tick BEFORE t_c (the server's own definition of the ball between ticks, see p163).
  const last=app.contact.ball.at(-1),tc=last.t-15,e=app.contact.ball.filter(b=>b.epoch===last.epoch&&b.t<=tc).at(-1)??last,dt=(tc-e.t)/1000,bx=e.x+e.vx*dt,bz=e.z+e.vz*dt-GRAVITY*dt*dt/2,Zp=(480-bx)/40+R,za=(480-Lr)/40;
  const head=tt=>[0,bz/40,Zp-3*(tt-tc)/1000],arm=[];for(let tt=tc-90;tt<=last.t;tt+=33){const H=head(tt),w=[H[0],H[1]-.482,H[2]];arm.push({t:tt,wrist:[w[0],w[1],w[2]-za],elbow:[w[0],w[1]-.3,w[2]-za]});}

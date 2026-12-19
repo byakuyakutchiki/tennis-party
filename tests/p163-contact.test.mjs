@@ -129,6 +129,9 @@ async function playScene({app,post,admin,token},{dx=0,speed=3}){
  const Lr=app.g.depths[0];app.g.ball={x:Lr+12+300*.12,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};app.g.phase='playing';
  // The phone streams its orientation in real time while the ball comes (dated by its own clock = server clock here).
  for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}
+
+ // Plan only once the server has recorded ≥ 3 ticks of THIS ball in play (a slow CI runner may have recorded only one).
+ for(let k=0;k<100;k++){const l=app.contact?.ball?.at(-1);if(!app.contact||!app.g.training?.contact||app.contact.ball.filter(b=>b.epoch===l?.epoch&&b.phase==='playing').length>=3)break;await wait(10);}
  // Last ball state recorded by the server WITH its tick time (before the feature exists: current state, time ≈ now).
  const te=performance.now(),last=app.contact?.ball?.at(-1)??{...app.g.ball,t:te},tc=last.t-15;
  // Hand oracle from the authoritative ball (no resolver involved): ballistic from the last recorded tick BEFORE t_c — the
