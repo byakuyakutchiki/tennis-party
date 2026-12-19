@@ -1,7 +1,7 @@
 // P1.5 (0087-G) — SYNTHETIC tests of the solo gesture training: verdicts, sequence, engine practice mode.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -10,7 +10,8 @@ import {newGame,reset,setPlacement,bodyPosition,swingResult,tick} from '../engin
 import {LOB_Z,roomLine} from '../public/room-rules.js';
 import {strikeWindow} from '../public/strike-window.js';
 import {createApp} from '../server.mjs';
-const G=(label,peak,extra={})=>({label,peak,reasons:['raison test'],...extra});
+// A corroborated gesture by default: started 200 ms before its peak, camera involved (fusion / raised arm seen).
+const G=(label,peak,extra={})=>({label,peak,start:peak-200,sources:['serve','smash'].includes(label)?'camera+context':'fusion',reasons:['raison test'],...extra});
 test('judge: right, wrong, undetermined, too small, none — each with an explanation',()=>{
  assert.deepEqual([judge('forehand',false,{gesture:G('forehand',1)}).success,judge('forehand',false,{gesture:G('forehand',1)}).title],[true,'✓ COUP DROIT RÉUSSI']);
  const w=judge('forehand',false,{gesture:G('backhand',1)});assert.equal(w.success,false);assert.equal(w.title,'✗ LU : REVERS');assert.match(w.help,/côté revers/);
@@ -61,6 +62,55 @@ test('preflight: each failing link names its action; diagnosis takes the first b
  assert.match(diagnoseNone({checks:trainingChecks(ok),swings:1}),/frappe reçue mais geste non mesuré/);
 });
 function room(){const g=newGame();g.mode='solo';g.players=['Ludo','IA'];g.aiSlot=1;setPlacement(g,'room');reset(g);return g;}
+// ---------- 0089-G: strict training (lost sources, time window, recording separation)
+import {classifyStroke} from '../public/stroke-classifier.js';
+test('0089-G: phone-only forehand (body not tracked) is NOT credited — exact case of the review',()=>{
+ const t=createTraining({kind:'forehand'});t.tick(0,{quietSince:0});assert.equal(t.tick(1000,{quietSince:0}),'cue');
+ const c=classifyStroke({features:{start:1050,peak:1200,end:1600,peakRotation:650,upRate:600,horizRate:100,partial:false},samples:[],context:{hand:'right'}});
+ assert.equal(c.label,'forehand');assert.equal(c.sources,'phone');
+ t.stroke({start:1050,peak:1200,label:c.label,reasons:c.reasons,sources:c.sources,at:1700});t.tick(1700,{quietSince:1700});
+ assert.equal(t.state.verdict.result,'unobservable');assert.equal(t.state.verdict.success,false);assert.equal(t.state.successes,0);assert.equal(t.state.attempts,0,'not counted as a player attempt');assert.equal(t.state.unverified,1);
+ assert.match(t.state.verdict.help,/caméra n’a pas vu ton bras/);
+ const o=judge('smash',false,{gesture:G('smash',1,{sources:'context'})});assert.equal(o.success,false,'raised arm inferred from context only: not credited');
+});
+test('0089-G: a source lost AFTER the start pauses the exercise; the open attempt is void; resumes with a rest',()=>{
+ const t=createTraining({kind:'forehand'}),lost={fail:'corps non suivi par la caméra',action:'replace-toi'};t.tick(0,{quietSince:0});t.tick(1000,{quietSince:0});
+ assert.equal(t.tick(1200,{blocked:lost}),'paused');assert.equal(t.state.phase,'paused');assert.equal(t.state.voided,1);
+ assert.equal(t.stroke(G('forehand',1500,{start:1300})),false,'no gesture accepted during a pause');
+ assert.equal(t.tick(3000,{blocked:lost}),null);assert.equal(t.tick(3100,{quietSince:0}),'rest');
+ assert.equal(t.tick(3100+REST_MS-1,{quietSince:0}),null,'a full rest before the next cue');assert.equal(t.tick(3100+REST_MS,{quietSince:0}),'cue');
+ assert.equal(t.state.successes+t.state.attempts,0);
+ const w=createTraining({kind:'backhand'});assert.equal(w.tick(0,{quietSince:-5000,blocked:lost}),'paused','no cue while a source is missing, even without a ball');
+});
+test('0089-G: only a gesture STARTED after the cue counts; undated or late gestures are never credited',()=>{
+ const t=createTraining({kind:'forehand'});t.tick(0,{quietSince:0});t.tick(1000,{quietSince:0});
+ assert.equal(t.stroke(G('forehand',1200,{start:800})),false,'start 800 < cue 1000 < peak 1200: ignored (review case)');
+ assert.equal(t.stroke({label:'forehand',peak:null,start:null,arrival:900,sources:'fusion'}),false,'undated and arrived before the cue');
+ assert.equal(t.stroke({label:'forehand',peak:null,start:null,arrival:1400,sources:'fusion',at:1500}),true);t.tick(1500,{});
+ assert.equal(t.state.verdict.result,'unobservable');assert.match(t.state.verdict.help,/non daté/);assert.equal(t.state.successes,0);
+ t.tick(1500+FEEDBACK_MS,{});const c=1500+FEEDBACK_MS+REST_MS;t.tick(c,{quietSince:0});
+ assert.equal(t.stroke(G('forehand',c-50,{start:c-300})),false,'previous episode received late after the new cue');
+ t.restart();assert.equal(t.stroke(G('forehand',c+500,{start:c+100})),false,'after Rejouer: no cue yet, nothing credited');
+});
+test('0089-G: « geste reçu » feedback only for a movement started after the cue',()=>{
+ const t=createTraining({kind:'forehand'});t.tick(0,{quietSince:0});t.tick(1000,{quietSince:0});
+ t.received({start:900},1100);assert.equal(t.state.received,null);t.received({start:1050},1150);assert.equal(t.state.received,1150);
+});
+test('0089-G server: training and recordings never mix (PC trace, phone REC, measured trial); nothing is deleted',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tp15r-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep)});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const base='http://127.0.0.1:'+app.server.address().port,post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,body:await r.json()};};
+ const {admin}=await (await fetch(base+'/api/host')).json();await post('/api/reset',{admin,mode:'solo',immersive:true});const {body:{token}}=await post('/api/join',{name:'Ludo',pin:'123456'});
+ await post('/api/trace',{admin,on:true});const a=await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});
+ assert.equal(a.status,409);assert.match(a.body.error,/Enregistrement PC en cours/);assert.equal(app.g.training,undefined);
+ await post('/api/trace',{admin,on:false});assert.equal((await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false})).status,200);
+ const tr=await post('/api/trace',{admin,on:true});assert.equal(tr.status,409,'no PC recording while training');assert.match(tr.body.error,/Retour/);
+ const tri=await post('/api/trial',{admin,action:'prepare',label:'forehand',hand:'right',mode:'play',profile:'drill',bust:true});assert.equal(tri.status,409,'no measured trial while training');
+ const cap=await post('/api/capture',{token,id:'0011223344556677',capture:{}});assert.equal(cap.status,409);assert.match(cap.body.error,/gardé sur le téléphone/);
+ assert.equal(readdirSync(dir).length,0,'nothing written during the training');
+ await post('/api/practice',{admin,action:'stop'});
+ const again=await post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});assert.equal(again.status,409,'phone REC seen in the last 15 s blocks a new training');assert.match(again.body.error,/téléphone/);
+});
 test('engine practice: no coach serve, no coach return, no score; no ball launched without the ball option',()=>{
  const g=room();bodyPosition(g,0,1000,{depth:0});g.serve=1;g.training={kind:'forehand',ball:false,last:null};tick(g,.016,1010);assert.equal(g.phase,'ready','coach waits');
  assert.equal(swingResult(g,0,1020).reason,'practice_no_ball');assert.equal(g.phase,'ready');

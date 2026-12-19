@@ -37,7 +37,7 @@ const human=()=>state?.aiSlot===0?1:0,room=()=>state?.placement==='room'&&state.
 function blocked(id,why){$(id).classList.toggle('blocked',!!why);$(id).title=why??'';$(id).disabled=false;}
 function feedBlock(){const t=performance.now();return calibration?'Calibration en cours':drill&&!drill.finished?'Séance guidée en cours':training?'Entraînement en cours : la balle arrive toute seule (case « Avec balle »)':!room()?'Clique d’abord sur « Nouveau solo 3D »':!live(t)?'Corps non suivi : active la caméra, calibre, replace-toi dans le cadre':state?.phase!=='ready'?'Échange en cours : attends la fin du point — pour des balles à la demande, utilise « Entraînement »':null;}
 function drillBlock(){const t=performance.now();return drill&&!drill.finished?'Séance déjà en cours':training?'Quitte l’entraînement (Retour) avant la séance de mesure':!state?.players?.[human()]?'Connecte le téléphone':!live(t)?'Corps non suivi : active la caméra, calibre, replace-toi dans le cadre':!recording?'La séance de mesure exige l’enregistrement : clique « Enregistrer articulations + jeu » (l’entraînement, lui, n’enregistre rien)':null;}
-function controls(){const ready=!!host&&connected&&!!renderer;$('solo').disabled=!ready||recording||!!calibration||!!(drill&&!drill.finished);$('start').disabled=!ready||active||starting;$('stop').disabled=!active&&!starting;$('calibrate').disabled=!active||!!calibration||recording;$('cancel').hidden=!calibration;blocked('feed',feedBlock());blocked('drill',drillBlock());for(const id of ['trainAgain','trainBack']){$(id).disabled=!training;$(id).title=training?'':'Aucun entraînement en cours : choisis un geste puis « Démarrer »';}$('drillStop').disabled=!drill||drill.finished;$('drillCancel').disabled=!drill?.current;$('record').disabled=recordBusy||(!recording&&(!active||!room()||!cal||!connected));$('hand').disabled=!!calibration||recording;$('trackingMode').disabled=!!calibration||recording;$('poseMode').disabled=compact();}
+function controls(){const ready=!!host&&connected&&!!renderer;$('solo').disabled=!ready||recording||!!calibration||!!(drill&&!drill.finished);$('start').disabled=!ready||active||starting;$('stop').disabled=!active&&!starting;$('calibrate').disabled=!active||!!calibration||recording;$('cancel').hidden=!calibration;blocked('feed',feedBlock());blocked('drill',drillBlock());$('trainAgain').disabled=!training;$('trainBack').disabled=!training&&!state?.training;for(const id of ['trainAgain','trainBack'])$(id).title=$(id).disabled?'Aucun entraînement en cours : choisis un geste puis « Démarrer »':'';$('drillStop').disabled=!drill||drill.finished;$('drillCancel').disabled=!drill?.current;$('record').disabled=recordBusy||(!recording&&(!active||!room()||!cal||!connected||!!state?.training));$('record').title=!recording&&state?.training?'Entraînement libre en cours : il n’enregistre rien (« Retour » d’abord)':'';$('hand').disabled=!!calibration||recording;$('trackingMode').disabled=!!calibration||recording;$('poseMode').disabled=compact();}
 fetch('/api/host').then(r=>{if(!r.ok)throw Error('Ouvre la page sur le PC hôte');return r.json();}).then(h=>{host=h;text('join','Code : '+h.pin);if(h.addresses[0]){drawQr(joinLink(h.addresses[0],h.pin));$('qr').title=h.addresses[0];}else text('join','Code : '+h.pin+' · aucune adresse Wi-Fi trouvée');controls();}).catch(e=>notice(e.message));
 const events=new EventSource('/api/events');events.onmessage=e=>{state=JSON.parse(e.data);connected=true;onState(state);text('status','Serveur connecté');text('p0',state.players[0]??'Joueur 1');text('p1',state.players[1]??'Joueur 2');text('score',state.score.join(' : '));const name=room()?state.players[human()]:state.players.find((p,i)=>p&&i!==state.aiSlot);text('phone',name?'Connecté : '+name:'En attente du téléphone');$('qr').hidden=!!name;controls();};events.onerror=()=>{connected=false;text('status','Serveur déconnecté');controls();};
 function drawQr(value){if(typeof qrcode!=='function')return;const q=qrcode(0,'M');q.addData(value);q.make();const n=q.getModuleCount(),k=$('qr'),cell=5,c=k.getContext('2d');k.width=k.height=(n+8)*cell;c.fillStyle='#fff';c.fillRect(0,0,k.width,k.height);c.fillStyle='#000';for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))c.fillRect((j+4)*cell,(i+4)*cell,cell,cell);}
@@ -55,7 +55,7 @@ function onState(s){
  // A new centring (grip epoch) invalidates every older racket orientation.
  trackRacket(rackets,s.diag?.racket?.[h]??null,s.t,racketGrip);
  for(const w of s.diag?.swings??[]){const k=w.requestId??'a'+w.arrival;if(seenSwings.has(k))continue;seenSwings.add(k);if(primed&&w.slot===h)onSwing(w);}
- for(const g of s.diag?.gestures??[]){const k=g.id??'g'+g.arrival;if(seenGestures.has(k))continue;seenGestures.add(k);if(primed&&g.slot===h)pendingGestures.push(g);}
+ for(const g of s.diag?.gestures??[]){const k=g.id??'g'+g.arrival;if(seenGestures.has(k))continue;seenGestures.add(k);if(primed&&g.slot===h){pendingGestures.push(g);training?.received(g,s.t);}}
  primed=true;
 }
 const reasonText={serve:'service',return:'frappe acceptée',too_far:'hors zone',out_of_reach:'trop loin',height:'hauteur',tracking_lost:'suivi absent',cooldown:'trop rapprochée',other_turn:'pas ton tour',other_serve:'service adverse',practice_no_ball:'entraînement sans balle'};
@@ -87,7 +87,8 @@ function showStroke(e){
  text('strokeWhy','Geste candidat (expérimental, sans effet sur le jeu) : '+STROKE_NAMES[c.label]+(c.candidate?' (candidat '+STROKE_NAMES[c.candidate]+')':'')+' · '+SOURCES[c.sources]+' · indice heuristique '+c.confidence.toFixed(2)+' (pas une probabilité validée) · '+c.reasons.join(' · '));
  lastActivity=Math.max(lastActivity,e.arrival??-Infinity);
  // Training: the classifier result (never the requested gesture) is judged against the exercise.
- training?.stroke({peak:timed?e.peak:e.arrival,label:c.label,reasons:c.reasons,requestId:e.requestId,at:shownAt??e.arrival});
+ // Start/peak/end on the server clock (null if the phone clock is missing: then never credited), and what decided.
+ training?.stroke({start:timed?e.start:null,peak:timed?e.peak:null,end:timed?e.end:null,arrival:e.arrival,uncertainty:e.uncertainty??null,label:c.label,reasons:c.reasons,sources:c.sources,requestId:e.requestId,at:shownAt??e.arrival});
  const trialId=timed?drillAttach('gestures',{peak:e.peak,predicted:c.label,confidence:c.confidence,sources:c.sources,rotation:features.peakRotation,requestId:e.requestId,shadow:e.shadow,knownAt:shownAt}):drillUnattributed(e.arrival);
  const ev=c.evidence,ph=ev?.phone,cam=ev?.camera;
  if(host&&recording)post('/api/diag-label',{series:'0000000000000000',index:0,requested:'none',predicted:c.label,confidence:c.confidence,sources:c.sources,...(timed?{gestureAt:e.peak}:{}),...(e.requestId?{requestId:e.requestId}:{}),...(e.id?{gestureId:e.id}:{}),...(trialId?{gestureTrialId:trialId}:{}),...(contact?.status==='estimated'?{contact:{lateral:contact.lateral,height:contact.height}}:{}),
@@ -127,22 +128,26 @@ function showChecks(list){const ul=$('trainChecks');ul.replaceChildren(...list.m
 function trainStatus(msg,err=false){text('trainStatus',msg);$('trainStatus').classList.toggle('err',err);}
 function beep(ok){if(!$('trainSound').checked)return;try{audio??=new AudioContext();const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=ok?880:220;g.gain.value=.08;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+(ok?.15:.3));}catch{}}
 function trainingView(){const s=training.state,name=TRAINING_NAMES[s.kind];
+ if(s.phase==='paused')return {cue:'PAUSE — '+s.pause.fail.toUpperCase(),hit:false};
+ if(s.phase==='cue'&&s.received)return {cue:'GESTE REÇU — ANALYSE…',hit:false};
  if(s.phase==='rest')return {cue:'REPOS — BRAS AU NEUTRE',hit:false};
  if(s.phase==='cue')return {cue:s.ball?(s.kind==='serve'?'SERS ! (geste de service)':'BALLE ! '+name):'FAIS UN '+name,hit:true};
  if(s.phase==='feedback')return {cue:s.verdict.title+(s.verdict.ballLine?' · '+s.verdict.ballLine:''),hit:s.verdict.success};
  return {cue:'BRAVO — '+name+' '+s.successes+'/'+s.reps,hit:true};}
 function trainingTick(){
  if(!training)return;const now=serverNow();if(now===null)return;const s=training.state,ball=s.ball;
- const r=training.tick(now,{quietSince:lastActivity,ready:state?.phase==='ready'&&live(performance.now()),diag:diagnoseNone({checks:trainChecks(ball),swings:s.swings.length})});
+ // A source lost AFTER the start (body, phone, sensors, centring) pauses the exercise: the open attempt is void.
+ const checks=trainChecks(ball),bad=checks.find(c=>!c.ok);
+ const r=training.tick(now,{quietSince:lastActivity,ready:state?.phase==='ready'&&live(performance.now()),diag:diagnoseNone({checks,swings:s.swings.length}),blocked:bad?{fail:bad.fail,action:bad.action}:null});
  if(r==='cue'&&ball&&s.kind!=='serve'){
   // The coach presents the ball on the requested side (right-handed forehand = player's right), a lob for the smash.
   const h=human(),dom=$('hand').value==='left'?-1:1,off=s.kind==='forehand'?45:s.kind==='backhand'?-45:0,y=(state?.paddles?.[h]??270)+off*dom*(h===0?1:-1);
   post('/api/practice',{action:'feed',aim:Math.max(-1,Math.min(1,(y-270)/172))}).catch(e=>trainStatus('Balle non présentée : '+e.message,true));}
  if(r==='verdict')beep(s.verdict.success);
- const help=s.phase==='feedback'?s.verdict.help:s.phase==='cue'&&!ball?'geste naturel, sans le ralentir':'';
+ const help=s.phase==='paused'?s.pause.action+' — l’exercice reprend tout seul':s.phase==='feedback'?s.verdict.help:s.phase==='cue'&&!ball?'geste naturel, sans le ralentir':'';
  $('trainHelp').hidden=!help;text('trainHelp',help);
  text('trainOpen','Entraînement · '+TRAINING_NAMES[s.kind]+' '+s.successes+'/'+s.reps);
- if(r)trainStatus(TRAINING_NAMES[s.kind]+(ball?' avec balle':' sans balle')+' · réussis '+s.successes+'/'+s.reps+' · essais '+s.attempts+(s.ignored?' · gestes hors consigne ignorés '+s.ignored:''));}
+ if(r)trainStatus(TRAINING_NAMES[s.kind]+(ball?' avec balle':' sans balle')+' · réussis '+s.successes+'/'+s.reps+' · essais '+s.attempts+(s.unverified?' · non vérifiés '+s.unverified:'')+(s.voided?' · annulés (pause) '+s.voided:'')+(s.ignored?' · gestes hors consigne ignorés '+s.ignored:'')+' · rien n’est enregistré');}
 $('trainOpen').onclick=()=>{$('trainPanel').hidden=!$('trainPanel').hidden;if(!$('trainPanel').hidden)showChecks(trainChecks($('trainBall').checked));};
 for(const b of document.querySelectorAll('.train-kinds button'))b.onclick=()=>{if(training){trainStatus('Clique « Retour » pour changer d’exercice.',true);return;}trainKind=b.dataset.kind;for(const x of document.querySelectorAll('.train-kinds button')){x.classList.toggle('on',x===b);x.setAttribute('aria-checked',String(x===b));}};
 $('trainBall').onchange=()=>showChecks(trainChecks($('trainBall').checked));
@@ -151,12 +156,16 @@ $('trainStart').onclick=async()=>{
  if(training){trainStatus('Entraînement déjà en cours : « Rejouer » ou « Retour ».',true);return;}
  if(drill&&!drill.finished){trainStatus('Séance de mesure en cours : arrête-la d’abord.',true);return;}
  if(bad){trainStatus('Impossible de démarrer : '+bad.fail+' — '+bad.action+'.',true);return;}
+ // Free training never runs during a recording (the recording is not stopped for the player: he decides).
+ if(recording){trainStatus('Impossible de démarrer : enregistrement PC en cours — clique « Arrêter l’enregistrement » pour t’entraîner sans enregistrer.',true);return;}
  try{await clock.sync();await post('/api/practice',{action:'start',kind:trainKind,ball});training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
   // The panel folds away: only the progress button stays, so nothing covers the court or the cue.
   $('trainPanel').hidden=true;trainStatus(TRAINING_NAMES[trainKind]+(ball?' avec balle':' sans balle')+' : attends « '+(ball?(trainKind==='serve'?'SERS !':'BALLE !'):'FAIS UN '+TRAINING_NAMES[trainKind])+' » sur la TV.');controls();}
  catch(e){trainStatus('Impossible de démarrer : '+e.message,true);}};
 $('trainAgain').onclick=()=>{if(!training)return;training.restart();lastActivity=serverNow()??-Infinity;trainStatus('On recommence : '+TRAINING_NAMES[training.state.kind]+' 0/'+training.state.reps+'.');};
-$('trainBack').onclick=async()=>{if(!training)return;training=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');try{await post('/api/practice',{action:'stop'});}catch(e){notice(e.message);}trainStatus('Entraînement terminé. Le match reprend.');controls();};
+// Retour ends the training on the server too; also after a page reload (state.training without a local exercise).
+$('trainBack').onclick=async()=>{if(!training&&!state?.training)return;training=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');
+ try{await post('/api/practice',{action:'stop'});trainStatus('Entraînement terminé. Le match reprend.');}catch(e){trainStatus('Arrêt non confirmé par le serveur : '+e.message+' — clique encore « Retour ».',true);}controls();};
 async function drillStep(){
  if(!drill||drill.busy||drill.finished)return;drill.busy=true;
  try{
@@ -298,6 +307,7 @@ function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  else if(drill?.current){const d=drill.current,p=d.window?drillPhase(d.window,serverNow()):null,name=DRILL_CUES[d.label];
   cue=!d.window?'VÉRIFICATION DES 3 SOURCES':p==='countdown'?'PROCHAIN : '+name+' · '+Math.max(1,Math.ceil((d.window.countdown[1]-serverNow())/1000)):p==='neutral'?'PRÊT — IMMOBILE':p==='prepare'?(FED.includes(d.label)?'BALLE ! ':'')+name:p==='hit'?(d.label==='noise'?'BOUGE SANS FRAPPER':d.label==='serve'?'SERS !':'FRAPPE ! '+name):'…';hit=p==='hit'&&d.label!=='noise';}
  else if(training){const v=trainingView();cue=v.cue;hit=v.hit;}
+ else if(state?.training)cue='ENTRAÎNEMENT INTERROMPU — ouvre « Entraînement » puis « Retour »';
  else if(drillFlash&&t-drillFlash.at<1800){cue=drillFlash.text;hit=drillFlash.ok;}
  else if(state?.placement==='room'&&state.aiSlot===null&&localLive(t))cue='APERÇU DU JOUEUR · connecte le téléphone';
  else if(state?.placement==='room'&&state.aiSlot===null)cue=!active?'Active la caméra':!cal?'Calibre la pièce':'Replace-toi dans le cadre';
