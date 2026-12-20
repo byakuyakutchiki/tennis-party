@@ -28,7 +28,10 @@ const app=createApp({pin:'123456',captures:pathToFileURL(CAP+sep)});await new Pr
 let chrome=null,finished=false;const results=[];
 // 20/12 (found after the player's session): on Windows ChildProcess.kill() stops only the launcher — the headless browser,
 // its GPU and renderer processes kept running the game page (11 left since noon, CPU at 100 %). Kill the whole tree.
-const killChrome=()=>{if(!chrome?.pid)return;if(process.platform==='win32')spawnSync('taskkill',['/PID',String(chrome.pid),'/T','/F'],{stdio:'ignore'});else chrome.kill();chrome=null;};
+// The launcher may exit at once and leave the browser orphaned: every chrome.exe whose command line names THIS run's
+// profile folder is stopped (nothing else).
+const killChrome=()=>{if(!chrome)return;if(process.platform==='win32'){const dir=join(OUT,'profil').replace(/'/g,"''");
+ spawnSync('powershell',['-NoProfile','-Command',`Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${dir}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],{stdio:'ignore'});}else chrome.kill();chrome=null;};
 const finish=(error=null)=>{if(finished)return;finished=true;let AFTER;try{AFTER=repoState();}catch(e){AFTER={sha:null,dirty:String(e.message)};}const failed=results.filter(r=>!r.ok).length;
  let ok=!error&&failed===0&&results.length===EXPECTED&&AFTER.sha===BEFORE.sha&&!AFTER.dirty;
  const out={synthetique:true,sha:BEFORE.sha,shaApres:AFTER.sha,propreAvant:!BEFORE.dirty,propreApres:!AFTER.dirty,attendu:EXPECTED,total:results.length,reussis:results.length-failed,echecs:failed,erreur:error?String(error.stack??error):null,valide:ok,resultats:results};
