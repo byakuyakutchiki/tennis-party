@@ -101,7 +101,10 @@ for(const name of ['33 ms','47 ms','irrégulier 30–70 ms'])test('Calendar '+na
  assert.ok(r.event&&r.event.seq===1&&r.event.t===r.dec.t,show(r));
  const c=r.track.find(b=>b.t===r.event.t&&b.epoch===r.dec.epoch);assert.ok(c,'event = recorded restart');assert.equal(r.event.x,c.x);assert.equal(r.event.z,c.z);
  assert.ok(r.ball.vx>0&&r.ball.hitter===0,'returned toward the coach');assert.ok(r.body,'body never dropped by the post-contact advance');
- const times=r.track.map(b=>b.t);assert.ok(times.every((x,i)=>i===0||x>times[i-1]),'ball history strictly increasing');
+ // Oracle corrected after the first green run (declared): the restart is recorded at t_c in a NEW epoch, after a tick of the
+ // old epoch past t_c — by design (0116-C/0117-G). The invariant is: strictly increasing WITHIN each epoch.
+ for(const e of new Set(r.track.map(b=>b.epoch))){const times=r.track.filter(b=>b.epoch===e).map(b=>b.t);assert.ok(times.every((x,i)=>i===0||x>times[i-1]),'ball history strictly increasing in epoch '+e);}
+ assert.equal(r.track.filter(b=>b.epoch===r.dec.epoch)[0].t,r.event.t,'the returned path starts exactly at t_c');
 });
 test('Calendar blocage 60 ms WITHOUT the option: the tick is capped at 50 ms exactly as before (the ball flies 50 ms, not 60), nothing recorded', async t=>{
  const {app,clock}=await simServer(t,{contact:false});const x0=400;
@@ -137,6 +140,17 @@ test('Late camera (+110 ms): the first frame after t_c + 5 (captured at t_b + 24
 test('N1 routes: same stroke, ball 1 m beside the bed → « miss » (never « unobservable »), min distance 0.834 m (1 − 0.116 − 0.05, by hand)', async t=>{
  const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],dx:1});
  assert.equal(r.dec?.status,'miss',show(r));close(r.dec.minDistance,1-STRING_A-R,.001,'minDistance');assert.equal(r.event,null);
+});
+// Found by the first green run of N1: the ball's rally ends (second bounce → point → new epoch) at about t_c + 340, the end
+// of the candidate window, while the camera frames of the window's last milliseconds are still in flight (+20 ms). The
+// server must WAIT for them (they are on their way, not missing), then judge « miss ». Today it closes the candidate at once.
+test('Pass over red→green: the rally ends while the last frames of the window are in flight → wait, then « miss »; decided only once they arrived', async t=>{
+ const env=await simServer(t),r=await play(env,{ticks:CALENDARS['33 ms'],dx:1}),lastFrame=env.app.contact.arm.filter(a=>a.t<=TC+340).at(-1);
+ assert.equal(r.dec?.status,'miss',show(r));assert.ok(r.dec.tDec>=lastFrame.received,'decided after the last frame of the window arrived');
+});
+test('Pass over: if the frames never come, the candidate is closed after the window + wait (t_c + 540) as « unobservable », never left pending', async t=>{
+ const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],dx:1,dropArm:[TC+300,END+1]});
+ assert.equal(r.dec?.status,'unobservable',show(r));assert.ok(r.dec.tDec>=TC-60+400+200,show(r));
 });
 test('N5 routes: bed held still on the ball path (G1 from the phone, arm immobile) → « gesture » at t_c, no return', async t=>{
  const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],speed:0});
