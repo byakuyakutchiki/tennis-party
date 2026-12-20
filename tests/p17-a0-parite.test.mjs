@@ -155,11 +155,15 @@ function scene(J,{speed=3,dx=0,lift=0,margin=0,capped=[],from=967,step=33,vx=-30
  return J.resolveContact({arm,racket,anchor,ball,epoch:1,side:1,radius,cand:{detect:1000},now:1700,params:{margin}});
 }
 test('A0 judge parity: resolveContact on 300 random scenes (contact, miss, gesture, capped ticks over the impact → hole pre-filter)', ()=>{
- const r=prng(SEED+2),status={};
+ const r=prng(SEED+2),status={};let boundary=0;
  for(let k=0;k<300;k++){const o={speed:U(r,-2,5),dx:r()<.3?U(r,-1.2,1.2):U(r,-.2,.2),lift:U(r,-.2,.2),margin:r()<.5?0:U(r,0,.08),
   capped:r()<.4?[1000+33*Math.floor(U(r,-1,3))]:[],from:967,step:33,vx:U(r,-400,-200),radius:[.0335,.05,.1][k%3]};
-  const a=scene(judgeNow,o),b=scene(judgeRef,o);same(a,b,'scene '+k+' '+JSON.stringify(o));status[b.status]=(status[b.status]??0)+1;}
- console.log('[A0 parité juge] graine '+(SEED+2)+' · verdicts '+JSON.stringify(status));
+  const a=scene(judgeNow,o),b=scene(judgeRef,o);
+  // A1 (0140-G, amendment declared): right before a capped tick, the tick itself is now read at its exact instant — with a
+  // capped tick the measured details may change (minimum distance, reasons), never the verdict; without one, the bit.
+  if(o.capped.length&&diff(a,b)){boundary++;assert.equal(a.status,b.status,'scene '+k+' verdict');}else same(a,b,'scene '+k+' '+JSON.stringify(o));
+  status[b.status]=(status[b.status]??0)+1;}
+ console.log('[A0 parité juge] graine '+(SEED+2)+' · verdicts '+JSON.stringify(status)+' · scènes à tick plafonné lues à la frontière (A1, même verdict) '+boundary);
  for(const s of ['contact','miss','unobservable'])assert.ok(status[s]>=10,s+' : '+status[s]);
 });
 

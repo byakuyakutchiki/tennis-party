@@ -48,7 +48,8 @@ export function ballAt(t,{ball,epoch,now,params=CONTACT_DEFAULTS,surface=0}){
  const p={...CONTACT_DEFAULTS,...params};let a=null,b=null;
  for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
  // b.capped: the server simulated less than the wall time before b (dt cap under load): not ballistic in wall time there.
- if(!a||a.end||a.bounce&&a.capped)return null;if(b&&(b.bounces!==a.bounces&&!b.bounce||b.capped))return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
+ // 0140-G: right before a hole the tick itself is still a known state, at its exact instant only (never inside the hole).
+ if(!a||a.end||a.bounce&&a.capped)return null;if(b&&(b.bounces!==a.bounces&&!b.bounce||b.capped))return t===a.t?{x:a.x,y:a.y,z:a.z,vx:a.vx,vy:a.vy,vz:a.vz,bounces:a.bounces}:null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
  const f=flight(a,(t-a.t)/1000);if(f.z<(surface>0?surface-1e-6:0))return null;
  return {...f,bounces:a.bounces};
 }

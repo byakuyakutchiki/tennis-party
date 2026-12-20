@@ -238,6 +238,8 @@ const ftOff=await frameTimes();
 await ev("document.getElementById('trainContact').value='120';document.getElementById('trainMargin').value='0'");
 await panelClick('.train-kinds [data-kind="forehand"]');
 check('Contact tamis : vrai clic Démarrer, option transmise (D 120 ms, marge 0 : strict)',await panelClick('#trainStart')&&await until(async()=>app.g.training?.contact?.D===120&&app.g.training.contact.margin===0,3000),JSON.stringify(app.g.training));
+// 0140-G: every bounce event EMITTED by the server in this training, by its number (the server keeps the last 4 only).
+const srvBounces=new Map(),pollBounces=setInterval(()=>{for(const b of app.g.bounceEvents??[])if(!srvBounces.has(b.seq))srvBounces.set(b.seq,{...b});},5);pollBounces.unref?.();
 // Phone orientation whose racket face looks at the net (normal along the depth axis), read back from the page.
 await sim({arm:'push-back'});let best=null;
 for(const [a,b,c] of [[20,0,0],[20,90,0],[20,-90,0],[20,0,90],[20,0,-90],[110,0,0],[110,90,0],[110,0,90]]){await ph.ev(`window.__ph.alpha=${a};window.__ph.beta=${b};window.__ph.gamma=${c}`);await sleep(500);const r=(await tv()).racket;if(r&&(!best||Math.abs(r.normal[2])>Math.abs(best.n[2])))best={o:[a,b,c],n:r.normal};}
@@ -338,9 +340,12 @@ log('   N1 distance minimale : résolveur',side.dec?.minDistance,'· recalcul in
 check('N1 navigateur : même geste, balle 1 m à côté du tamis → « miss » (jamais non observable), distance minimale = recalcul indépendant à 5 mm près, pas de renvoi',side.dec?.status==='miss'&&indep.n>100&&Math.abs(side.dec.minDistance-indep.min)<=.005&&!side.returned,JSON.stringify({dec:side.dec,indep})+' · '+side.cue);
 // 0138-G: several balls in ONE training (return, then the « immobile » and « côté » balls): every later bounce reaches the
 // screen too — drawn at its exact frame, surface on the ground, none cancelled by the earlier return, lost, late or missing.
-{await until(async()=>((await tv()).bounces??[]).length>=3,4000);const v=await tv(),st=v.bounceStats??{},bf=v.bounces??[];
- log('   rebonds de la séance',JSON.stringify({st,images:bf.map(b=>({seq:b.seq,end:b.end,gap:b.gap}))}));
- check('A1 plusieurs balles : chaque rebond des balles suivantes dessiné à son image exacte (surface au sol ±1 mm), aucun annulé, perdu, tardif ni sans données',bf.length>=3&&st.drawn===bf.length&&bf.every(b=>b.gap!==null&&Math.abs(b.gap)<=.001)&&bf.every((b,k)=>!k||b.seq>bf[k-1].seq)&&!st.cancelled&&!st.lost&&!st.late&&!st.missing,JSON.stringify({st,n:bf.length}));}
+// 0140-G: credited per server event, never because a counter grew — each emitted event (end of point included) is either
+// drawn exactly once at its exact frame, or accounted for (capped by the server); nothing drawn that the server never emitted.
+{await until(async()=>srvBounces.size>=3&&((await tv()).bounces??[]).length>=[...srvBounces.values()].filter(b=>!b.capped).length,5000);await sleep(300);
+ const v=await tv(),st=v.bounceStats??{},bf=v.bounces??[],emitted=[...srvBounces.values()],want=emitted.filter(b=>!b.capped).map(b=>b.seq),drawn=bf.map(b=>b.seq);
+ log('   rebonds de la séance',JSON.stringify({emis:emitted.map(b=>({seq:b.seq,end:b.end,capped:!!b.capped,epoch:b.epoch})),dessines:bf.map(b=>({seq:b.seq,end:b.end,gap:b.gap})),st}));
+ check('A1 plusieurs balles : chaque rebond ÉMIS par le serveur (fins de point comprises) dessiné une seule fois à son image exacte, surface au sol ±1 mm — par numéro d’événement ; aucun annulé, perdu, tardif ni sans données',emitted.length>=3&&JSON.stringify(drawn)===JSON.stringify(want)&&st.capped===emitted.length-want.length&&st.drawn===bf.length&&bf.every(b=>b.gap!==null&&Math.abs(b.gap)<=.001)&&!st.cancelled&&!st.lost&&!st.late&&!st.missing&&!st.skipped,JSON.stringify({want,drawn,st}));clearInterval(pollBounces);}
 const ftOn=await frameTimes();
 log('   temps entre images (ms) sans option p50/p95/max',q(ftOff,.5),q(ftOff,.95),Math.round(Math.max(...ftOff)),'· avec option',q(ftOn,.5),q(ftOn,.95),Math.round(Math.max(...ftOn)));
 check('fluidité mesurée avec l’option (p95 du temps entre images ≤ 1,5 × sans option)',q(ftOn,.95)<=1.5*q(ftOff,.95)+2,JSON.stringify({off:[q(ftOff,.5),q(ftOff,.95)],on:[q(ftOn,.5),q(ftOn,.95)]}));

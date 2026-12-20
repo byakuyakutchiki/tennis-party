@@ -64,8 +64,10 @@ export function ballAt(v,T){const {a,b}=around(v.balls,T);if(!a?.p)return null;i
  // Flown from `a` only: valid until the next sample when that one starts the path of an accepted contact (cut); never
  // across a capped interval, another path without contact (0138-G), nor a bounce of the same path the view has no event
  // for (bounces differ without a bounce sample).
- if(b&&b.capped)return null;
- if(b?.p&&(b.e!==a.e&&!b.cut||b.e===a.e&&!b.bounce&&fin(a.p.bounces)&&fin(b.p.bounces)&&b.p.bounces!==a.p.bounces))return null;
+ // 0140-G: the sample itself is a known state — at ITS exact instant it is shown even right before a hole; nothing after.
+ const here=()=>T===a.t?{x:a.p.x,y:a.p.y,z:a.p.z}:null;
+ if(b&&b.capped)return here();
+ if(b?.p&&(b.e!==a.e&&!b.cut||b.e===a.e&&!b.bounce&&fin(a.p.bounces)&&fin(b.p.bounces)&&b.p.bounces!==a.p.bounces))return here();
  if(!b?.p&&T-a.t>VIEW_HOLD_MS)return null;
  const f=flight(a.p,(T-a.t)/1000);return v.surface>0&&f.z<v.surface-1e-6?null:{x:f.x,y:f.y,z:f.z};}
 const lerpP=(a,b,k)=>({x:lerp(a.x,b.x,k),y:lerp(a.y,b.y,k),z:lerp(a.z,b.z,k)});
