@@ -1,0 +1,43 @@
+// Étape 1 (0124-G) — SYNTHETIC, pure resolver, independent of the clock: a « miss » must never be claimed across an interval
+// where the BALL is not observable (server tick capped under load). Counter-example found by ChatGPT, reproduced here
+// before any fix. Known path boundaries (ball not yet fed, new epoch) are NOT lost data and must keep their verdicts.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {resolveContact} from '../public/contact-resolver.js';
+import {roomBase,GRAVITY} from '../public/room-rules.js';
+
+const close=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+' : ':'')+a+' ≠ '+b+' ± '+e);
+const R=.05,FACING=[.5,.5,.5,.5],ZA=(480-roomBase(0))/40,A=[0,0,ZA];
+// Same geometry as p164/p165: contact at 1023.8095 ms when fully observed (oracle by hand in p163).
+function scene({speed=3,dx=0,capped=[],from=967,noRacket=null}={}){
+ const head=t=>[dx,1.5,ZA-speed*(t-1000)/1000],arm=[];
+ for(let t=904;t<=1460;t+=1000/30){const H=head(t),w=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[w[0]-A[0],w[1],w[2]-A[2]],elbow:[w[0]-A[0],w[1]-.3,w[2]-A[2]]});}
+ const racket=[],anchor=[],ball=[];for(let t=900;t<=1460;t+=40)if(!(noRacket&&t>noRacket[0]&&t<noRacket[1]))racket.push({t,q:FACING,timed:true,uncertainty:5});for(let t=940;t<=1500;t+=33)anchor.push({t,a:A});
+ for(let t=from;t<=1500;t+=33){const dt=(t-1000)/1000;ball.push({t,x:roomBase(0)+12-300*dt,y:270,z:60-GRAVITY*dt*dt/2,vx:-300,vy:0,vz:-GRAVITY*dt,bounces:1,epoch:1,...(capped.includes(t)?{capped:true}:{})});}
+ return resolveContact({arm,racket,anchor,ball,epoch:1,side:1,radius:R,cand:{detect:1000},now:1700,params:{margin:0}});
+}
+
+test('0124-G red→green: the ball is unobservable over a capped tick spanning the contact → « unobservable » (ball), never « miss »', ()=>{
+ const c=scene({capped:[1033]});
+ assert.equal(c.status,'unobservable',JSON.stringify(c));
+ assert.ok(c.reasons.some(r=>/balle/.test(r)),'reason names the ball: '+JSON.stringify(c.reasons));
+});
+test('0124-G control: the same scene fully observed is still a contact at 1023.8095 ms', ()=>{
+ const c=scene();assert.equal(c.status,'contact');close(c.t,1023.8095,.05);
+});
+test('0124-G control: fully observed negatives keep their verdicts — 1 m beside → « miss » (0.834 m), still bed → « gesture »', ()=>{
+ const m=scene({dx:1});assert.equal(m.status,'miss',JSON.stringify(m));close(m.minDistance,1-.116-R,.001);
+ const g=scene({speed:0});assert.equal(g.status,'gesture',JSON.stringify(g));
+});
+test('0124-G control: a known path boundary is not a lost stream — ball fed after the window opens, 1 m beside → still « miss »', ()=>{
+ const m=scene({dx:1,from:1000});assert.equal(m.status,'miss',JSON.stringify(m));
+});
+test('0124-G: only a RELEVANT ball hole counts — over the same capped tick, a ball whose whole possible path stays ≥ 0.8 m from the observed bed is still a « miss »', ()=>{
+ // Inside the hole the ball is somewhere on its ballistic path from the tick before; the bed is observed all along.
+ const m=scene({dx:1,capped:[1033]});assert.equal(m.status,'miss',JSON.stringify(m));
+ // The closest approach falls inside the hole: the reported distance is the OBSERVED minimum, never below the true one.
+ assert.ok(m.minDistance>=1-.116-R-.001,'observed min distance '+m.minDistance);
+});
+test('0124-G: a ball hole where the racket is not observed either cannot be cleared → « unobservable », even 1 m beside', ()=>{
+ const c=scene({dx:1,capped:[1033],noRacket:[980,1060]});assert.equal(c.status,'unobservable',JSON.stringify(c));
+});
