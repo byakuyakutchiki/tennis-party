@@ -121,9 +121,24 @@ test('A0 fingerprints: the scenario helpers are verbatim copies of p165-horloge.
  const blocks=[...mine.matchAll(/\/\/ <copie p165-horloge>\n([\s\S]*?)\n\/\/ <\/copie>/g)].map(m=>m[1]);
  assert.equal(blocks.length,4);for(const b of blocks)assert.ok(orig.includes(b),'block not found verbatim: '+b.slice(0,80));
 });
-for(const [name,runOnce] of Object.entries(RUNS))test('A0 fingerprints '+name+': 3 runs, each conforming to its oracle, outcome identical to the bit to 61be70f', async ()=>{
- const got=new Set();
- for(let k=0;k<3;k++){let env=null;try{env=await openServer({contact:!name.includes('sans option')});got.add(hash(await runOnce(env)));}finally{await env?.dispose();}}
- console.log('[A0 empreintes] '+name+' : '+[...got].join(' '));
- assert.equal(got.size,1,'one outcome over the runs');assert.equal([...got][0],FROZEN[name],'outcome of 61be70f');
+// A1 (0136-G §4, amendment declared): with the option the ball now bounces at its SURFACE, so an outcome that contains a
+// bounce differs from 61be70f AFTER it. The whole outcome of 61be70f is frozen value by value (issues-61be70f.json, each
+// entry checked against the frozen hash above): without any bounce the outcome must be identical as a whole (hash);
+// with one, decisions, contact event and every ball sample BEFORE the first bounce must be identical to the bit.
+const ISSUES=JSON.parse(readFileSync(new URL('./fixtures/a0-reference/issues-61be70f.json',import.meta.url),'utf8'));
+const unbits=v=>Array.isArray(v)?v.map(unbits):v&&typeof v==='object'?(v.undef?undefined:'bits' in v?new DataView(new BigUint64Array([BigInt('0x'+v.bits)]).buffer).getFloat64(0,true):Object.fromEntries(Object.entries(v).map(([k,x])=>[k,unbits(x)]))):v;
+test('A0 fingerprints: the frozen value-by-value outcomes ARE those of the frozen hashes (provenance 61be70f)', ()=>{
+ for(const [name,o] of Object.entries(ISSUES))assert.equal(hash(unbits(o)),FROZEN[name],name);
+});
+for(const [name,runOnce] of Object.entries(RUNS))test('A0 fingerprints '+name+': 3 runs, each conforming to its oracle; identical to 61be70f to the bit (before the first bounce when there is one)', async ()=>{
+ const got=new Map();
+ for(let k=0;k<3;k++){let env=null;try{env=await openServer({contact:!name.includes('sans option')});const o=await runOnce(env);got.set(hash(o),o);}finally{await env?.dispose();}}
+ console.log('[A0 empreintes] '+name+' : '+[...got.keys()].join(' '));
+ assert.equal(got.size,1,'one outcome over the runs');const [h,o]=[...got][0],ref=unbits(ISSUES[name]);
+ const cut=(o.track??[]).findIndex(b=>b.bounce||b.end);
+ if(cut<0){assert.equal(h,FROZEN[name],'outcome of 61be70f');return;}
+ const tb=o.track[cut].t,before=s=>s.filter(b=>b.t<tb);
+ assert.equal(canon(o.decs),canon(ref.decs),'decisions');assert.equal(canon(o.event),canon(ref.event),'contact event');
+ assert.equal(canon(before(o.track)),canon(before(ref.track)),'ball history before the first bounce ('+(tb-ref.track[0].t).toFixed(1)+' ms)');
+ console.log('[A1 empreintes] '+name+' : rebond à '+tb.toFixed(3)+' — décisions, événement et '+before(o.track).length+' échantillons avant lui identiques au bit à 61be70f');
 });
