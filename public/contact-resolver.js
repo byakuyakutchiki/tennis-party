@@ -74,11 +74,31 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  // 0117-G: t_c = the FIRST real transition positive → non-positive, refined by bisection to < 1 µs (≤ 0.5 mm of relative
  // motion). Between two 1 ms steps that both stay positive but cross the face plane, the step is subdivided: a contact
  // exists only if the sphere really reaches the bed somewhere (a plane crossing alone is never a contact).
+ // 0124-G: a server tick capped under load leaves the ball unobservable in wall time between two ticks (ballAt → null).
+ // Such a hole counts as missing data, so no « miss » is claimed across it, when it is RELEVANT: somewhere in it the ball,
+ // anywhere on its possible path (ballistic from the tick before, over at most the wall interval), may have come within
+ // reach of the bed observed at that time. Known path boundaries (before the first tick of the epoch, a bounce) are not holes.
+ const holes=new Map();
+ const ballHole=t=>{let a=null,b=null;for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
+  if(!a||!b?.capped||b.bounces!==a.bounces)return null;if(holes.has(b.t))return holes.get(b.t);
+  const lo=Math.max(a.t,t0),hi=Math.min(b.t,last),path=[],geos=[];
+  for(let tau=0;tau<=b.t-a.t;tau+=1){const dt=tau/1000,z=a.z+a.vz*dt-GRAVITY*dt*dt/2;if(z<0)break;path.push(world({x:a.x+a.vx*dt,y:a.y+a.vy*dt,z}));}
+  let relevant=false;
+  for(let tt=Math.ceil(lo);tt<=hi&&!relevant;tt+=1){const r=racketAt(tt,{arm,racket,anchor,side,now,params:p});if(r.missing){relevant=true;break;}geos.push(r.geo);}
+  if(!relevant){
+   // Grid of 1 ms on both the path and the bed times: the continuous minimum is within (v_ball + v_head) × 1 ms of it.
+   let vh=0;for(let k=1;k<geos.length;k++)vh=Math.max(vh,Math.hypot(...sub(geos[k].head,geos[k-1].head))*1000);
+   const vb=Math.hypot(a.vx,a.vy,a.vz)/40+GRAVITY/40*(b.t-a.t)/1000,tol=(vb+vh)/1000+1e-4,reach=STRING_B+radius+tol;
+   for(const geo of geos){for(const q of path){const d=sub(q,geo.head);if(Math.hypot(...d)>reach)continue;const l=local(q,geo);
+    if(Math.hypot(Math.max(0,ellipseGap(l.x,l.y)-p.margin),l.n)-radius<=tol){relevant=true;break;}}if(relevant)break;}
+  }
+  const h={relevant};holes.set(b.t,h);return h;};
+ let ballHoles=0;
  const refine=(a,s)=>{if(!(s.d<=0)){let lo=a,hi=null;for(let k=1;k<=20;k++){const m=state(a.t+(s.t-a.t)*k/20);if(!m)return {missing:true};if(m.d<=0){hi=m;break;}lo=m;}if(!hi)return null;a=lo;s=hi;}
   for(let k=0;k<30;k++){const m=state((a.t+s.t)/2);if(!m)return {missing:true};if(m.d<=0)s=m;else a=m;}return s;};
  for(let t=Math.ceil(t0);t<=last;t+=p.step){
   const b=ballAt(t,{ball,epoch,now,params:p}),r=b?racketAt(t,{arm,racket,anchor,side,now,params:p}):{missing:'balle'};
-  if(!b||r.missing){missing=r.missing??'balle';if(b){gaps++;racketMissing=r.missing;}prev=null;continue;}
+  if(!b||r.missing){missing=r.missing??'balle';if(b){gaps++;racketMissing=r.missing;}else if(ballHole(t)?.relevant)ballHoles++;prev=null;continue;}
   const s=state(t),d=s.d;
   // needMargin: this contact exists only thanks to the margin (without it the ball surface would not reach the bed).
   let hit=null,needMargin=false;
@@ -102,7 +122,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  }
  if(!closed&&last<tEnd)return out; // window still open, or its last frames still on their way
  if(!best){Object.assign(out,{status:'unobservable'});out.reasons.push((missing??'données')+' manquant pendant tout le geste');return out;}
- if(gaps){Object.assign(out,{status:'unobservable',minDistance:best.d});out.reasons.push(racketMissing+' non observé pendant une partie du geste');return out;}
+ if(gaps||ballHoles){Object.assign(out,{status:'unobservable',minDistance:best.d});if(gaps)out.reasons.push(racketMissing+' non observé pendant une partie du geste');if(ballHoles)out.reasons.push('balle non observée pendant une partie du geste (tick du serveur plafonné), à portée du tamis');return out;}
  return Object.assign(out,{status:'miss',minDistance:best.d,t:best.t});
 }
 // 0113-G point 3: the outgoing ball must move AWAY from the bed on the hit face faster than the head moves toward it;
