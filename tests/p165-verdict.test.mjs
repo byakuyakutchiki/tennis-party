@@ -58,3 +58,24 @@ test('0126-G control: with the margin, a ball really far (1 m beside) is still a
  const m=scene({dx:1,margin:.03,capped:[1033]});assert.equal(m.status,'miss',JSON.stringify(m));
  const h=scene({margin:.03});assert.equal(h.status,'contact',JSON.stringify(h));assert.equal(h.assisted,false);
 });
+// 0126-G §2 — rotation of the bed in the discretisation argument (a risk to check, not a measure). CONTROL, green before and
+// after: no counter-example found (3 000 random scenes offline, 288 with the impact inside the hole). Property checked on a
+// fixed sample: a racket turning fast (5–65 rad/s, any axis), with or without margin; whenever the fully observed scene has
+// its impact INSIDE the capped interval, the same scene with the hole is never a « miss ».
+test('0126-G control: fast-rotating bed — an impact lost inside a capped tick is never turned into a « miss »', ()=>{
+ const qmul=(a,b)=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+ const spin=({speed,dx,lift,margin,w,ax,ph,capped=[]})=>{
+  const head=t=>[dx,1.5+lift,ZA-speed*(t-1000)/1000],arm=[],n=Math.hypot(...ax),u=ax.map(x=>x/n),racket=[],anchor=[],ball=[];
+  for(let t=904;t<=1460;t+=1000/30){const H=head(t),wr=[H[0],H[1]-.482,H[2]];arm.push({t,wrist:[wr[0]-A[0],wr[1],wr[2]-A[2]],elbow:[wr[0]-A[0],wr[1]-.3,wr[2]-A[2]]});}
+  for(let t=900;t<=1460;t+=10){const th=(ph+w*(t-1000)/1000)/2;racket.push({t,q:qmul([Math.cos(th),...u.map(x=>x*Math.sin(th))],FACING),timed:true,uncertainty:5});}
+  for(let t=940;t<=1500;t+=33)anchor.push({t,a:A});
+  for(let t=967;t<=1500;t+=33){const dt=(t-1000)/1000;ball.push({t,x:roomBase(0)+12-300*dt,y:270,z:60-GRAVITY*dt*dt/2,vx:-300,vy:0,vz:-GRAVITY*dt,bounces:1,epoch:1,...(capped.includes(t)?{capped:true}:{})});}
+  return resolveContact({arm,racket,anchor,ball,epoch:1,side:1,radius:R,cand:{detect:1000},now:1700,params:{margin}});};
+ let seed=1,inHole=0;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
+ for(let i=0;i<400;i++){
+  const o={speed:rnd()*3,dx:(rnd()-.5)*.6,lift:(rnd()-.5)*.6,margin:rnd()<.5?0:.03,w:(rnd()<.5?-1:1)*(5+rnd()*60),ax:[rnd()-.5,rnd()-.5,rnd()-.5],ph:rnd()*6.28};
+  const full=spin(o);if(!(full.t>1000&&full.t<1033&&/contact|gesture/.test(full.status)))continue;inHole++;
+  const h=spin({...o,capped:[1033]});assert.notEqual(h.status,'miss',JSON.stringify({o,full:full.status,h}));
+ }
+ assert.ok(inHole>=20,'sample covers impacts inside the hole: '+inHole);
+});
