@@ -13,7 +13,7 @@ import {racketAxes} from './pose.js';
 import {courtPoint} from './court3d.js';
 import {slerp,validUncertainty} from './sync-diag.js';
 import {STRING_A,STRING_B,local,ellipseGap} from './string-contact.js';
-import {GRAVITY} from './room-rules.js';
+import {GRAVITY,flight} from './ball-physics.js';
 const fin=Number.isFinite,add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],lerp=(a,b,k)=>a.map((v,i)=>v+(b[i]-v)*k);
 // Parameters are HYPOTHESES to sweep, not values measured on a player (0113-G).
 export const CONTACT_DEFAULTS={margin:.03,headMin:1.5,before:80,after:400,armLink:80,armGap:40,racketLink:100,racketGap:50,clockMax:40,anchorLink:100,step:1,velocityMs:5,delta:25,extrapolate:50,wait:200};
@@ -45,8 +45,8 @@ export function ballAt(t,{ball,epoch,now,params=CONTACT_DEFAULTS}){
  for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
  // b.capped: the server simulated less than the wall time before b (dt cap under load): not ballistic in wall time there.
  if(!a)return null;if(b&&(b.bounces!==a.bounces||b.capped))return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
- const dt=(t-a.t)/1000,z=a.z+a.vz*dt-GRAVITY*dt*dt/2;if(z<0)return null;
- return {x:a.x+a.vx*dt,y:a.y+a.vy*dt,z,vx:a.vx,vy:a.vy,vz:a.vz-GRAVITY*dt,bounces:a.bounces};
+ const f=flight(a,(t-a.t)/1000);if(f.z<0)return null;
+ return {...f,bounces:a.bounces};
 }
 const world=b=>courtPoint(b.x,b.y,b.z);
 // Decision delivered before the screen presents the contact (0105-G/0106-C): t_dec ≤ t_c + D − δ. A budget, not a
@@ -83,7 +83,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  const ballHole=t=>{let a=null,b=null;for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
   if(!a||!b?.capped||b.bounces!==a.bounces)return null;if(holes.has(b.t))return holes.get(b.t);
   const lo=Math.max(a.t,t0),hi=Math.min(b.t,last),path=[],geos=[];
-  for(let tau=0;tau<=b.t-a.t;tau+=1){const dt=tau/1000,z=a.z+a.vz*dt-GRAVITY*dt*dt/2;if(z<0)break;path.push(world({x:a.x+a.vx*dt,y:a.y+a.vy*dt,z}));}
+  for(let tau=0;tau<=b.t-a.t;tau+=1){const f=flight(a,tau/1000);if(f.z<0)break;path.push(world(f));}
   let relevant=false;
   for(let tt=Math.ceil(lo);tt<=hi&&!relevant;tt+=1){const r=racketAt(tt,{arm,racket,anchor,side,now,params:p});if(r.missing){relevant=true;break;}geos.push(r.geo);}
   if(!relevant){

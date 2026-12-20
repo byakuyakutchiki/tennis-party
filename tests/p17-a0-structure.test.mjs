@@ -29,3 +29,15 @@ test('A0 structure: the renderer extrapolates with flight, no gravity written in
  const src=read('public/court3d.js');
  assert.ok(!src.includes('197.5'),'court3d.js still contains the hard-coded 197.5');assert.match(src,/\bflight\(/);
 });
+// A0-physique (found while wiring, declared): the server serves an explicit list of files, so the new module must be in it
+// or the browser cannot load court3d.js. Through the real route: every module imported by a served module is served too.
+test('A0 route: every relative import of a served public module is itself served (ball-physics.js included), byte for byte', async t=>{
+ const {createApp}=await import('../server.mjs'),app=createApp({pin:'123456'});
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
+ const base='http://127.0.0.1:'+app.server.address().port,served=[];
+ for(const f of readdirSync(new URL('../public/',import.meta.url)).filter(f=>f.endsWith('.js'))){const r=await fetch(base+'/'+f);await r.arrayBuffer();if(r.status===200)served.push(f);}
+ assert.ok(served.includes('court3d.js')&&served.includes('room-rules.js'),served.join());
+ for(const f of served)for(const m of read('public/'+f).matchAll(/(?:from|import)\s*\(?\s*['"]\.\/([^'"]+)['"]/g)){
+  const r=await fetch(base+'/'+m[1]),bytes=Buffer.from(await r.arrayBuffer());
+  assert.equal(r.status,200,f+' imports ./'+m[1]+' which is not served');assert.ok(bytes.equals(readFileSync(new URL('../public/'+m[1],import.meta.url))),m[1]);}
+});

@@ -1,6 +1,7 @@
 import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,compactAthleteWorld,idlePose,drawRacket} from './athlete3d.js';
 import {skinBuffers,skinMatrices,athletePalette,SKIN_BONES} from './athlete-model.js';
 import {roomLine,heldBall,roomBase,BASELINE_HALF,SERVICE_HALF,BALL_SIZES} from './room-rules.js';
+import {flight} from './ball-physics.js';
 import {windowBounds,strikeWindow} from './strike-window.js';
 const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],X=[1,0,0],Y=[0,1,0],Z=[0,0,1];
 const matMul=(a,b)=>Array.from({length:16},(_,i)=>{const c=i>>2,r=i%4;return [0,1,2,3].reduce((s,k)=>s+a[k*4+r]*b[c*4+k],0);});
@@ -107,7 +108,7 @@ export function createCourtRenderer(canvas){
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
-  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(!exact&&state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));b.x+=b.vx*dt;b.y+=b.vy*dt;b.z=Math.max(0,(b.z??0)+(b.vz??0)*dt-197.5*dt*dt);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
+  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(!exact&&state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));const f=flight({x:b.x,y:b.y,z:b.z??0,vx:b.vx,vy:b.vy,vz:b.vz??0},dt);b.x=f.x;b.y=f.y;b.z=Math.max(0,f.z);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
   return diagnostic;
  }
  return {render,lastDraw:()=>lastDraw};
