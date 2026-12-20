@@ -69,7 +69,7 @@ async function play(env,{ticks,cam=20,phone=10,dropArm=null,dropPhone=null,speed
  let run=ev;if(backlog){const [S,E]=backlog,inside=e=>e.at>=S&&e.at<E;run=[...ev.filter(e=>e.at<S),{at:E,o:0,run:()=>app.tick()},...ev.filter(e=>inside(e)&&e.o!==0).map(e=>({...e,at:E})),...ev.filter(e=>e.at>=E)];}
  for(const e of run){probe?.(e.at,app,e);clock.t=e.at;await e.run();}
  const decs=app.contact.decisions;
- return {decs,dec:decs.at(-1),event:app.g.contactEvent??null,ball:{...app.g.ball},phase:app.g.phase,body:app.g.body,track:app.contact.ball,geo:{bx,bz,Zp,x0},responses,sent,admitted:{arm:app.contact.arm.filter(a=>a.t>=TB).length,phone:app.contact.racket.length}};
+ return {decs,dec:decs.at(-1),event:app.g.contactEvent??null,ball:{...app.g.ball},phase:app.g.phase,body:app.g.body,track:app.contact.ball,anchor:app.contact.anchor,geo:{bx,bz,Zp,x0},responses,sent,admitted:{arm:app.contact.arm.filter(a=>a.t>=TB).length,phone:app.contact.racket.length}};
 }
 const show=r=>JSON.stringify({decs:r.decs,event:r.event&&{t:r.event.t,seq:r.event.seq},tc:TC,bad:r.responses?.filter(x=>x.status!==200)});
 // Every request answered 200 and every stimulus sent was admitted into the history (not only sent).
@@ -146,8 +146,15 @@ test('Isolated anchor hole: one tick 120 ms late over t_c (not capped, ball ball
  const r=await play(await simServer(t),{ticks:stall(120,TC-40)});delivered(r);
  assert.ok(!r.track.some(b=>b.capped),'not capped');assert.equal(r.event,null,show(r));assert.equal(r.dec?.status,'unobservable',show(r));assert.ok(r.dec.reasons.some(x=>/ancre/.test(x)),show(r));
 });
-test('Server backlog 150 ms over t_c ([t_c − 60, t_c + 90[): one tick then the queued requests at t_c + 90, in order → contact decided at t_c + 90 ≤ t_c + 125', async t=>{
- const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:[TC-60,TC+90]});contactOracle(r);close(r.dec.tDec,TC+90,.11,'t_dec');
+// Oracle CORRECTED (0128-G, option A, declared): my first oracle « contact at t_c + 90 » contradicted the isolated anchor hole
+// above — same mechanism (no tick for 169 ms > anchorLink 100 over t_c). The anchor is sampled at ticks only, so the hole
+// covers the impact: « unobservable » = measure insufficient, never a missed or a successful stroke. Thresholds and calendar unchanged.
+test('Server backlog 150 ms over t_c ([t_c − 60, t_c + 90[): one tick then the queued requests at t_c + 90, in order → every request admitted, anchor hole > 100 ms over t_c, no capped tick → one « unobservable » (anchor), no event, no return', async t=>{
+ const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:[TC-60,TC+90]});delivered(r);
+ assert.ok(!r.track.some(b=>b.capped),'no capped tick');
+ const a=r.anchor.filter(x=>x.t<=TC).at(-1),b=r.anchor.find(x=>x.t>TC);assert.ok(a&&b&&b.t-a.t>100,'anchor hole over t_c: '+(b?.t-a?.t));
+ assert.equal(r.decs.length,1,show(r));assert.equal(r.dec.status,'unobservable',show(r));assert.ok(r.dec.reasons.some(x=>/ancre/.test(x)),show(r));
+ assert.equal(r.event,null,show(r));assert.ok(!r.track.some(b=>b.hitter===0),'ball never returned by the player');
 });
 test('Server backlog 250 ms over t_c ([t_c − 60, t_c + 190[): the single tick after it is capped (269 ms > 200) → ball hole over t_c → « unobservable », never a late impact', async t=>{
  cappedOracle(await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:[TC-60,TC+190]}));
