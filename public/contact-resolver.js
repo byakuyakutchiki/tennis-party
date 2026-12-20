@@ -77,7 +77,8 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  // 0124-G: a server tick capped under load leaves the ball unobservable in wall time between two ticks (ballAt → null).
  // Such a hole counts as missing data, so no « miss » is claimed across it, when it is RELEVANT: somewhere in it the ball,
  // anywhere on its possible path (ballistic from the tick before, over at most the wall interval), may have come within
- // reach of the bed observed at that time. Known path boundaries (before the first tick of the epoch, a bounce) are not holes.
+ // reach of the bed observed at that time, the assist margin included (0126-G: an allowed margin never becomes a « miss »).
+ // Known path boundaries (before the first tick of the epoch, a bounce) are not holes.
  const holes=new Map();
  const ballHole=t=>{let a=null,b=null;for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
   if(!a||!b?.capped||b.bounces!==a.bounces)return null;if(holes.has(b.t))return holes.get(b.t);
@@ -88,7 +89,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
   if(!relevant){
    // Grid of 1 ms on both the path and the bed times: the continuous minimum is within (v_ball + v_head) × 1 ms of it.
    let vh=0;for(let k=1;k<geos.length;k++)vh=Math.max(vh,Math.hypot(...sub(geos[k].head,geos[k-1].head))*1000);
-   const vb=Math.hypot(a.vx,a.vy,a.vz)/40+GRAVITY/40*(b.t-a.t)/1000,tol=(vb+vh)/1000+1e-4,reach=STRING_B+radius+tol;
+   const vb=Math.hypot(a.vx,a.vy,a.vz)/40+GRAVITY/40*(b.t-a.t)/1000,tol=(vb+vh)/1000+1e-4,reach=STRING_B+p.margin+radius+tol;
    for(const geo of geos){for(const q of path){const d=sub(q,geo.head);if(Math.hypot(...d)>reach)continue;const l=local(q,geo);
     if(Math.hypot(Math.max(0,ellipseGap(l.x,l.y)-p.margin),l.n)-radius<=tol){relevant=true;break;}}if(relevant)break;}
   }
