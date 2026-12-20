@@ -11,7 +11,7 @@ import {mkdirSync,readdirSync,readFileSync,writeFileSync,realpathSync} from 'nod
 import {join,sep,resolve,relative,isAbsolute,dirname,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {existsSync} from 'node:fs';import {fileURLToPath} from 'node:url';
-const REPO=fileURLToPath(new URL('../..',import.meta.url)),EXPECTED=78;if(!process.argv[2])throw Error('dossier de sortie manquant');
+const REPO=fileURLToPath(new URL('../..',import.meta.url)),EXPECTED=80;if(!process.argv[2])throw Error('dossier de sortie manquant');
 const OUT=resolve(process.argv[2]),inRepo=r=>r===''||!r.startsWith('..')&&!isAbsolute(r);
 // Lexical AND real paths (0128-G: a junction or symlink in the parent must not lead back into the repository).
 const outside=p=>!inRepo(relative(resolve(REPO),p))&&!inRepo(relative(realpathSync(REPO),p));
@@ -298,6 +298,19 @@ check('P1 navigateur : geste vers la balle, tamis sur sa trajectoire → renvoi 
  log('   manques par source',JSON.stringify(hit.missing));log('   images TV autour du contact',around.length,'· au-delà du tamis avant contact',beyond,'· excès de pas max (u)',maxStep.toFixed(2),'· livraisons tardives',hit.violations,'· images sans données',hit.fallbacks);
  check('TV : aucune image de la balle au-delà du tamis avant le renvoi, trajectoire continue, T_vue croissant, aucune livraison tardive',around.length>10&&beyond===0&&bad===0&&hit.violations===0&&after.length>0&&after.at(-1).x>xc,JSON.stringify({n:around.length,beyond,bad,maxStep,violations:hit.violations,xc,lastX:after.at(-1)?.x}));
  check('TV : verdict « BALLE RENVOYÉE (tamis…) » affiché',/BALLE RENVOYÉE \(tamis/.test(hit.cue),hit.cue);}
+// A1 (0135-C/0136-G): the returned ball bounces at the coach — ONE TV frame exactly at the server instant t_b, the drawn ball
+// surface on the ground (read back on the draw data, no floor), nothing late, missing or skipped, never a ball drawn under
+// the ground around it; screencast frames kept before / at / after. Geometry of the drawing, not an optical measurement.
+{const R40=app.g.training.contact.radius*40,n0=((await tv()).bounces??[]).length;cast=[];await front();await cdp('Page.startScreencast',{format:'jpeg',quality:80,maxWidth:1920,maxHeight:1080},sessionId);
+ await until(async()=>((await tv()).bounces??[]).length>n0,4000);await sleep(400);await cdp('Page.stopScreencast',{},sessionId);const frames=cast;cast=null;
+ const v=await tv(),bf=(v.bounces??[]).at(-1),sev=[...(app.g.bounceEvents??[])].reverse().find(e=>e.seq===bf?.seq),shots=[];
+ if(bf){const k=frames.findIndex(f=>f.wall>=bf.wall);for(const [n,j] of [['avant',k-1],['rebond',k],['apres',k+1]])if(frames[j]){const name='p17-rebond-'+n+'.jpg';writeFileSync(join(OUT,name),Buffer.from(frames[j].data,'base64'));shots.push(name+' ('+Math.round(frames[j].wall-bf.wall)+' ms)');}
+  const seq=frames.filter(f=>f.wall>=bf.wall-400&&f.wall<=bf.wall+400);for(const [i,f] of seq.entries())writeFileSync(join(OUT,'p17-rebond-video-'+String(i).padStart(3,'0')+'.jpg'),Buffer.from(f.data,'base64'));}
+ const near=v.frames.filter(f=>bf&&Math.abs(f.T-bf.T)<=250),under=near.filter(f=>f.z<R40-1e-6),st=v.bounceStats??{};
+ writeFileSync(join(OUT,'p17-rebond.json'),JSON.stringify({synthetique:true,evenementServeur:sev,imageRebond:bf,compteurs:st,rayon:app.g.training.contact.radius,imagesAutourDuRebond:near,images:shots,note:'gap = hauteur du bas de la balle dessinée au-dessus du sol (m), relue sur lastDraw ; T = temps du serveur de l’image'},null,1));
+ log('   rebond',JSON.stringify({sev:sev&&{t:sev.t,x:sev.x,y:sev.y,z:sev.z,epoch:sev.epoch,capped:!!sev.capped},bf,st}),'· images',shots.join(' '));
+ check('A1 : rebond du renvoi montré par UNE image exactement à t_b (temps du serveur), surface de la balle dessinée au sol à ±1 mm (données du dessin, sans plancher)',!!bf&&!!sev&&!sev.capped&&bf.T===sev.t&&Math.abs(bf.gap)<=.001&&v.frames.filter(f=>f.T===Math.round(sev.t*1000)/1000).length===1,JSON.stringify({bf,t:sev?.t}));
+ check('A1 : autour du rebond, aucune image sous le sol, T_vue croissant ; aucun rebond tardif, sans données ni sauté',near.length>10&&under.length===0&&near.every((f,i,a)=>!i||f.T>a[i-1].T)&&!st.late&&!st.missing&&!st.skipped,JSON.stringify({n:near.length,under:under.length,st}));}
 const still=await scene({label:'immobile',stroke:false,burst:true});log('   cadences immobile',JSON.stringify(cadence(still.dec)));
 check('N5 navigateur : même balle sur le tamis, G1 du téléphone mais bras immobile → décision « geste », pas de renvoi',still.dec?.status==='gesture'&&!still.returned,JSON.stringify(still.dec)+' · '+still.cue);
 const side=await scene({label:'cote',dx:1});log('   cadences cote',JSON.stringify(cadence(side.dec)));
