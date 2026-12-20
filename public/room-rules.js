@@ -63,12 +63,13 @@ export function tickRoom(g,dt,now,swing){
   }
  }
  // The flight is integrated by ball-physics (it moves g.ball); the rules only decide who wins each event.
- advance(dt,{ball:()=>g.ball,live:()=>g.phase==='playing',on:(kind,q)=>{
-  if(kind==='net'){point(g,1-q.hitter);return;}
-  if(kind==='out'){point(g,q.bounces>0?q.hitter:1-q.hitter);return;}
-  if(q.bounces>0){point(g,q.hitter);return;}
-  // P1.6a: a first bounce beyond the opponent's baseline is out (the court now ends at the painted line).
-  if((q.hitter===0?q.x<=480:q.x>=480)||Math.abs(q.x-480)>BASELINE_HALF||q.y<55||q.y>485){point(g,1-q.hitter);return;}
-  return 'bounce';
- }});
+ advance(dt,g,FLIGHT_RULES);
 }
+const FLIGHT_RULES={live:g=>g.phase==='playing',on(kind,q,g){
+ if(kind==='net'){point(g,1-q.hitter);return;}
+ if(kind==='out'){point(g,q.bounces>0?q.hitter:1-q.hitter);return;}
+ if(q.bounces>0){point(g,q.hitter);return;}
+ // P1.6a: a first bounce beyond the opponent's baseline is out (the court now ends at the painted line).
+ if((q.hitter===0?q.x<=480:q.x>=480)||Math.abs(q.x-480)>BASELINE_HALF||q.y<55||q.y>485){point(g,1-q.hitter);return;}
+ return 'bounce';
+}};
