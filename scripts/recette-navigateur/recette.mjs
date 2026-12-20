@@ -1,25 +1,43 @@
 // Recette navigateur SYNTHÉTIQUE (P1.5 → jalon 1 « impact visible ») : Chrome sans interface en 1920×1080, vrais clics souris,
 // port isolé 3190, caméra (faux MediaPipe, fausse-vision.mjs) et téléphone (événements de capteurs) SIMULÉS. Jamais de webcam,
 // jamais de personne filmée, aucune donnée réelle : code d'appairage de test 123456, joueur « Sim ».
-// usage : node scripts/recette-navigateur/recette.mjs <dossier de sortie hors du dépôt>   (CHROME=<chemin de chrome> si besoin)
+// usage : node scripts/recette-navigateur/recette.mjs <dossier de sortie NEUF hors du dépôt>   (CHROME=<chemin de chrome> si besoin)
+// 0126-G §3 : le dossier de sortie doit ne pas exister et être hors du dépôt (rien n'est jamais effacé) ; le SHA complet et
+// l'état propre du dépôt sont vérifiés avant et après ; tous les résultats sont gardés dans l'ordre ; code de sortie non nul
+// dès qu'une vérification échoue, que le nombre de vérifications n'est pas exactement EXPECTED, ou en cas d'erreur.
 // GPU=1 : rendu GPU (ANGLE D3D11). REALMODEL=1 : vrai MediaPipe (pas de corps). FALLBACK=1 : Worker volontairement en échec.
 import {spawn,spawnSync} from 'node:child_process';
-import {mkdirSync,readdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
-import {join,sep} from 'node:path';
+import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,sep,resolve,relative,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {existsSync} from 'node:fs';import {fileURLToPath} from 'node:url';
-const REPO=fileURLToPath(new URL('../..',import.meta.url)),OUT=process.argv[2];if(!OUT)throw Error('dossier de sortie manquant');const CAP=join(OUT,'captures');rmSync(OUT,{recursive:true,force:true});mkdirSync(CAP,{recursive:true});
+const REPO=fileURLToPath(new URL('../..',import.meta.url)),EXPECTED=78;if(!process.argv[2])throw Error('dossier de sortie manquant');
+const OUT=resolve(process.argv[2]),inRepo=r=>r===''||!r.startsWith('..')&&!isAbsolute(r);
+if(inRepo(relative(resolve(REPO),OUT)))throw Error('dossier de sortie dans le dépôt : refusé ('+OUT+')');
+if(existsSync(OUT))throw Error('dossier de sortie déjà existant : refusé, rien n’est effacé ('+OUT+')');
+const git=(...a)=>spawnSync('git',['-C',REPO,...a],{encoding:'utf8'}).stdout.trim(),repoState=()=>({sha:git('rev-parse','HEAD'),dirty:git('status','--porcelain')});
+const BEFORE=repoState();if(!/^[0-9a-f]{40}$/.test(BEFORE.sha))throw Error('SHA introuvable');if(BEFORE.dirty)throw Error('dépôt non propre avant l’essai : '+BEFORE.dirty);
+mkdirSync(OUT);const CAP=join(OUT,'captures');mkdirSync(CAP);console.log('SHA figé',BEFORE.sha,'· sortie',OUT);
 const {createApp}=await import(pathToFileURL(join(REPO,'server.mjs')).href);
 const app=createApp({pin:'123456',captures:pathToFileURL(CAP+sep)});await new Promise(r=>app.server.listen(3190,'127.0.0.1',r));
+// Every way out (normal end, failed check, exception) writes the ordered results and closes the server and Chrome.
+let chrome=null,finished=false;const results=[];
+const finish=(error=null)=>{if(finished)return;finished=true;const AFTER=repoState(),failed=results.filter(r=>!r.ok).length;
+ const ok=!error&&failed===0&&results.length===EXPECTED&&AFTER.sha===BEFORE.sha&&!AFTER.dirty;
+ const out={synthetique:true,sha:BEFORE.sha,shaApres:AFTER.sha,propreAvant:!BEFORE.dirty,propreApres:!AFTER.dirty,attendu:EXPECTED,total:results.length,reussis:results.length-failed,echecs:failed,erreur:error?String(error.stack??error):null,valide:ok,resultats:results};
+ try{writeFileSync(join(OUT,'resultats.json'),JSON.stringify(out,null,1));}catch{}
+ console.log((ok?'RECETTE VALIDE':'RECETTE NON VALIDE')+' : '+out.reussis+'/'+EXPECTED+(results.length!==EXPECTED?' (total '+results.length+')':'')+(AFTER.sha!==BEFORE.sha?' · SHA changé pendant l’essai '+AFTER.sha:'')+(AFTER.dirty?' · dépôt modifié pendant l’essai':'')+(error?' · erreur : '+error:''));
+ try{chrome?.kill();}catch{}try{app.close();app.server.closeAllConnections?.();}catch{}process.exitCode=ok?0:1;};
+process.on('uncaughtException',e=>{finish(e);process.exit(1);});process.on('unhandledRejection',e=>{finish(e);process.exit(1);});
+process.on('exit',()=>{finish(Error('sortie prématurée'));try{chrome?.kill();}catch{}});
 const U='http://localhost:3190',sleep=ms=>new Promise(r=>setTimeout(r,ms)),log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
 const host=await (await fetch(U+'/api/host')).json();
 await fetch(U+'/api/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,mode:'solo'})});
 const count=p=>readdirSync(CAP).filter(f=>f.startsWith(p)).length;
 const CHROME=process.env.CHROME??['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p=>existsSync(p));if(!CHROME)throw Error('Chrome introuvable : définir CHROME');
-const chrome=spawn(CHROME,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(OUT,'profil'),
+chrome=spawn(CHROME,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(OUT,'profil'),
  '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--no-first-run','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-extensions',...(process.env.GPU?['--use-angle=d3d11','--enable-gpu','--ignore-gpu-blocklist']:[]),'about:blank'],{stdio:'ignore'});
 let ver;for(let i=0;i<75&&!ver;i++){try{const port=parseInt(readFileSync(join(OUT,'profil','DevToolsActivePort'),'utf8'));ver=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();}catch{await sleep(200);}}
-process.on('exit',()=>{try{chrome.kill();}catch{}});
 const ws=new WebSocket(ver.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let id=0;const wait=new Map(),errors=[],external=new Set(),logs=[],workers=[];
 const FAKE=process.env.REALMODEL?null:Buffer.from(readFileSync(new URL('./fausse-vision.mjs',import.meta.url),'utf8')).toString('base64');
 const BADWORKER=Buffer.from("self.postMessage({type:'error',error:'Worker désactivé pour comparaison'});").toString('base64');
@@ -48,7 +66,7 @@ const ev=async(expr)=>{const r=await cdp('Runtime.evaluate',{expression:expr,awa
 async function open(path){const {targetId}=await cdp('Target.createTarget',{url:'about:blank'});const {sessionId}=await cdp('Target.attachToTarget',{targetId,flatten:true});
  await cdp('Runtime.enable',{},sessionId);await cdp('Page.navigate',{url:U+path},sessionId);await sleep(1500);
  return {ev:async(expr)=>{const r=await cdp('Runtime.evaluate',{expression:expr,awaitPromise:true,returnByValue:true},sessionId);return r.result.value;}};}
-const res={};const check=(k,ok,info)=>{res[k]={ok:!!ok,info};log((ok?'OK   ':'ÉCHEC')+' '+k,info??'');};
+const check=(k,ok,info)=>{results.push({n:results.length+1,k,ok:!!ok,info:info??null});log((ok?'OK   ':'ÉCHEC')+' '+k,info??'');};
 const txt=(p,i)=>p.ev(`document.getElementById('${i}').textContent`);const P={ev};
 const until=async(f,ms=15000)=>{const t=Date.now();while(Date.now()-t<ms){if(await f())return true;await sleep(200);}return false;};
 const dis=i=>ev("document.getElementById('"+i+"').disabled");const click=i=>ev("document.getElementById('"+i+"').click()");
@@ -317,4 +335,4 @@ check('0 erreur JS (page + Worker)',errors.length===0,errors.join(' / '));check(
 const conflicts=logs.filter(l=>l.includes('status of 409 (Conflict)')),other=logs.filter(l=>!conflicts.includes(l));
 check('0 avertissement console (hors refus 409 voulus)',other.length===0,[...new Set(other)].slice(0,5).join(' | '));// Only the TV page's Log domain is watched: the phone's 409 (REC refused) is checked by its visible text above.
 check('refus 409 voulu sur la TV : exactement 1 (entraînement refusé, REC téléphone actif)',conflicts.length===1,String(conflicts.length));
-writeFileSync(join(OUT,'resultats.json'),JSON.stringify(res,null,1));process.exit(0);
+finish();process.exit();
