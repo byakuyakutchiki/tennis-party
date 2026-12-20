@@ -224,9 +224,11 @@ const H0=await headOf('push-back'),H1=await headOf('push-through');await sim({ar
 log('   tête du tamis : armé',JSON.stringify(H0),'· en avant',JSON.stringify(H1));
 check('le geste « poussée » avance la tête du tamis vers le filet (page)',H0&&H1&&H1.head[2]<H0.head[2]-.1,JSON.stringify({z0:H0?.head[2],z1:H1?.head[2]}));
 // One scene: wait for the coach's ball, replace it by a ball aimed at the head mid-stroke (or offset), stroke or not.
+// Without a stroke the bed stays at the armed head H0: the ball is aimed THERE (bench fix, 20/12 — aimed at the mid-stroke
+// head it passed 1 mm beside the still rim in one run, « miss » instead of « the same ball on the bed »).
 async function scene({dx=0,stroke=true,burst=true,label,V=300}){
  await waitCue(/BALLE !/,20000);await until(async()=>app.g.phase==='playing',8000);
- const sn0=(await tv()).serverNow,w0=Date.now(),DUR=200,LEAD=380,tMid=sn0+LEAD,Hm=H0.head.map((v,i)=>(v+H1.head[i])/2);
+ const sn0=(await tv()).serverNow,w0=Date.now(),DUR=200,LEAD=380,tMid=sn0+LEAD,Hm=stroke?H0.head.map((v,i)=>(v+H1.head[i])/2):H0.head;
  const xm=480-Hm[2]*40,ym=270+(Hm[0]+dx)*40,zm=Hm[1]*40,last=app.contact.ball.at(-1)?.t??sn0,T=(tMid-last)/1000,g=395;
  app.g.ball={x:xm+V*T,y:ym,z:zm,vx:-V,vy:0,vz:g*T/2,bounces:1,hitter:1};
  const before=app.contact.decisions.length;
