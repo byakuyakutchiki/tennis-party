@@ -38,7 +38,9 @@ test('P1.6a: more time to get ready on the real court; the ball reaches the play
 test('P1.6a: « Balle lente » is a real ballistic ball from the coach service line, coming DOWN to hip height later',()=>{
  const g=room();g.depths[1]=480+SERVICE_HALF;const r=flight(g,{slow:true}),n=flight(room());
  assert.ok(r.net>NET_HEIGHT);assert.ok(Math.abs(r.bounce-(480-SLOW_TARGET))<12,'bounces where aimed');
- assert.ok(r.window.t>n.window.t+.25,'window opens later than a normal ball: '+r.window.t.toFixed(2)+' vs '+n.window.t.toFixed(2));
+ // P1.9 (déclaré) : la fenêtre en pièce s'ouvre ~1 m plus tôt ; la balle lente, plus lente, y gagne davantage — écart mesuré
+ // 0,24 s (2,07 vs 1,83). Seuil 0,25 → 0,20 s : la balle lente reste nettement plus tardive, c'est ce que le test garde.
+ assert.ok(r.window.t>n.window.t+.2,'window opens later than a normal ball: '+r.window.t.toFixed(2)+' vs '+n.window.t.toFixed(2));
  assert.ok(r.line.vz<0&&m(r.line.z)>.8&&m(r.line.z)<1.3,'descending at hip height: '+m(r.line.z).toFixed(2)+' m');
  assert.ok(m(r.apex)<4.5,'no moonball: apex '+m(r.apex).toFixed(1)+' m');
 });

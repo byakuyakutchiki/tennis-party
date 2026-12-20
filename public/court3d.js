@@ -1,9 +1,11 @@
-import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,compactAthleteWorld,idlePose,drawRacket} from './athlete3d.js';
+import {add,sub,mul,dot,cross,unit,tubeGeometry,athleteWorld,compactAthleteWorld,idlePose,drawRacket,racketGeometry} from './athlete3d.js';
 import {skinBuffers,skinMatrices,athletePalette,SKIN_BONES} from './athlete-model.js';
 import {roomLine,heldBall,roomBase,BASELINE_HALF,SERVICE_HALF,BALL_SIZES} from './room-rules.js';
 import {flight,glide} from './ball-physics.js';
 import {windowBounds,strikeWindow} from './strike-window.js';
 const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],X=[1,0,0],Y=[0,1,0],Z=[0,0,1];
+// P1.9 impact visible: the ball meets the strings in HIT_IN ms, is squashed SQUASH_MS, the burst lasts BURST_MS, it rejoins its path in HIT_OUT ms.
+const HIT_IN=70,HIT_OUT=150,SQUASH_MS=45,BURST_MS=110,ease=x=>{const t=Math.min(1,Math.max(0,x));return t*t*(3-2*t);};
 const matMul=(a,b)=>Array.from({length:16},(_,i)=>{const c=i>>2,r=i%4;return [0,1,2,3].reduce((s,k)=>s+a[k*4+r]*b[c*4+k],0);});
 export function perspective(fov,aspect,n,f){const s=1/Math.tan(fov/2);return [s/aspect,0,0,0,0,s,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0];}
 export function lookAt(eye,target){const z=unit(sub(eye,target)),x=unit(cross(Y,z)),y=cross(z,x);return [x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];}
@@ -87,7 +89,7 @@ export function createCourtRenderer(canvas){
   for(const s of [-1,1])box([s*5.7,.52,0],[.045,.52,.045],'#b5c3c6');box([0,.94,0],[5.7,.027,.027],'#e8eede');
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
- const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null;
+ const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null;
  // exact (P1.6.4): the state is already AT the instant to show (delayed common view) — no extrapolation at all.
 // lastDraw: the human racket and the ball exactly as handed to drawRacket / the sphere (read back to check an impact).
  function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};
@@ -113,7 +115,22 @@ export function createCourtRenderer(canvas){
    // interval (states every ~47 ms on Windows), net and ground respected — instead of from its arrival, capped at 45 ms.
    if(Number.isFinite(ballAge)){const f=glide(b,Math.min(.1,Math.max(0,ballAge/1000)));b.x=f.x;b.y=f.y;b.z=f.z;}
    else{const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));const f=flight({x:b.x,y:b.y,z:b.z??0,vx:b.vx,vy:b.vy,vz:b.vz??0},dt);b.x=f.x;b.y=f.y;b.z=Math.max(0,f.z);}}// A1: the exact (« Contact tamis ») frame draws the TRUE centre — no floor that would hide a ball under the ground.
-  const R=ballRadius,p=courtPoint(b.x,b.y,exact&&state.phase==='playing'&&Number.isFinite(b.z)?b.z:Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
+  const R=ballRadius;let p=courtPoint(b.x,b.y,exact&&state.phase==='playing'&&Number.isFinite(b.z)?b.z:Math.max(R*40,b.z??8)),hit=null,squash=null;
+   // P1.9 impact visible (match, Ludovic 20/12): when the server accepts the human's stroke, the drawn ball goes on along its
+   // incoming flight into the centre of the DRAWN strings (HIT_IN), is squashed there with a burst, then leaves from the strings
+   // and rejoins its true path (HIT_OUT). Drawing only: the server, its engine and the judge never see it.
+   const hs=state.strokes?.[human],rk=lastDraw.racket,geo=rk?racketGeometry(rk.wrist,rk.elbow,rk.side,rk.angle,rk.orient):null;
+   if(hitSeq===undefined)hitSeq=hs?.seq??null;
+   else if(hs&&hs.seq!==hitSeq){hitSeq=hs.seq;hitFx=!exact&&geo&&prevBall&&['serve','return'].includes(hs.kind)?{t0:now,from:prevBall.p,v:prevBall.v,offset:null}:null;}
+   const pTrue=p;
+   if(hitFx){const age=now-hitFx.t0;
+    if(exact||!geo||age<0||age>HIT_IN+HIT_OUT)hitFx=null;
+    else if(age<HIT_IN){const q=add(hitFx.from,mul(hitFx.v,age/1000));p=add(q,mul(sub(geo.head,q),ease(age/HIT_IN)));hit='in';}
+    else{const first=!hitFx.offset;if(first)hitFx.offset=sub(geo.head,p);p=add(p,mul(hitFx.offset,first?1:1-ease((age-HIT_IN)/HIT_OUT)));hit=first?'contact':'out';
+     if(first||age-HIT_IN<SQUASH_MS)squash=geo;
+     if(age-HIT_IN<BURST_MS){const k=(age-HIT_IN)/BURST_MS,rad=.14+.16*k,ring=Array.from({length:25},(_,j)=>{const a=j/24*2*Math.PI;return add(geo.head,add(mul(geo.u,rad*Math.cos(a)),mul(geo.axis,rad*1.3*Math.sin(a))));});r.tube(ring,ring.map(()=>.012*(1-k)+.003),'#f4ffd0',8,geo.u);}}}
+   if(!hitFx)prevBall={p:pTrue,v:state.phase==='playing'?[(b.vy??0)/40,(b.vz??0)/40,-(b.vx??0)/40]:[0,0,0]};
+   r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');if(squash)r.ellipsoid(p,[R*1.35,R*1.35,R*.55],'#e8ff6a',[squash.u,squash.axis,squash.v]);else r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R,...(hit?{hit}:{})};}
   return diagnostic;
  }
  return {render,lastDraw:()=>lastDraw};

@@ -1,0 +1,64 @@
+// P1.9 — frappe naturelle (Ludovic, 20/12) : « le corps d'un joueur n'est pas toujours dans l'axe de la raquette, le coup doit
+// être valide ; il faut visuellement réduire les chances que la balle ne touche pas la raquette, sans que ça fasse faux » et
+// « qu'on voie la balle impacter sur la raquette ».
+// 1. Fenêtre commune (repère ET juge), en pièce : ~1 m plus tôt et jusqu'au sol ; tard, côté et haut inchangés.
+// 2. Vue du match, vraie voie de rendu court3d (GL factice) : la balle acceptée rejoint le centre du tamis DESSINÉ, sans saut,
+//    puis repart de la raquette et retrouve exactement sa trajectoire ; rien à l'ouverture de page ni en « Contact tamis ».
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newGame,reset,setPlacement,bodyPosition,swingResult} from '../engine.mjs';
+import {roomLine,heldBall,launchRoom,roomBase,HEIGHT_MAX} from '../public/room-rules.js';
+import {strikeWindow,DEPTH_REACH,LATERAL_REACH,ROOM_EARLY_REACH} from '../public/strike-window.js';
+import {createCourtRenderer} from '../public/court3d.js';
+import {idlePose,racketGeometry} from '../public/athlete3d.js';
+
+function game(i){const g=newGame();g.mode='solo';g.players=['A','B'];g.aiSlot=1-i;setPlacement(g,'room');reset(g);bodyPosition(g,0,2000,{depth:1});g.phase='playing';return g;}
+function judge(i,{depth=0,lateral=0,z=50}){const g=game(i),dir=i===0?1:-1;g.ball={...heldBall(g,i),x:roomLine(g,i)+dir*depth,y:g.paddles[i]+lateral,z,vx:-dir*440,vy:0,vz:0,hitter:1-i};
+ const w=strikeWindow(g,i),r=swingResult(g,i,2000);assert.equal(r.hit,w.status==='in_window','repère et juge identiques');return r.reason;}
+
+test('P1.9 fenêtre en pièce : un peu tôt et au ras du sol acceptés, trop tôt / tard / côté / haut toujours refusés (J1 et J2)',()=>{
+ assert.equal(ROOM_EARLY_REACH,155);
+ for(const i of [0,1]){
+  assert.equal(judge(i,{depth:DEPTH_REACH+30}),'return','un peu tôt (~75 cm avant l’ancienne limite)');
+  assert.equal(judge(i,{depth:ROOM_EARLY_REACH}),'return');
+  assert.equal(judge(i,{depth:ROOM_EARLY_REACH+1}),'too_far','trop tôt');
+  assert.equal(judge(i,{depth:-DEPTH_REACH-1}),'too_far','trop tard, inchangé');
+  assert.equal(judge(i,{lateral:LATERAL_REACH+1}),'out_of_reach','côté, inchangé');
+  assert.equal(judge(i,{z:2}),'return','au ras du sol');
+  assert.equal(judge(i,{z:HEIGHT_MAX+1}),'height','trop haut, inchangé');
+ }
+});
+
+const gl=new Proxy({}, {get(o,k){if(k==='getShaderParameter'||k==='getProgramParameter')return ()=>true;if(k==='isContextLost')return ()=>false;if(typeof k==='string'&&k===k.toUpperCase())return 1;return ()=>({});}});
+const court=()=>createCourtRenderer({getContext:()=>gl,clientWidth:960,clientHeight:540});
+const dist=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]));
+// Match : la balle arrive 1 m à droite du joueur et à 1,25 m de haut ; le serveur accepte le retour à t=1100.
+function states(){const base={placement:'room',mode:'solo',aiSlot:1,players:['Ludo','IA'],phase:'playing',serve:0,score:[0,0],winner:null,paddles:[270,300],
+ depths:[roomBase(0),roomBase(1)],body:{position:0,at:0,hand:'right',depth:0},poses:[null,null]};
+ const before={...base,strokes:[null,null],ball:{x:roomBase(0)+60,y:310,z:50,vx:-300,vy:0,vz:0,bounces:1,hitter:1}};
+ const after={...base,strokes:[{seq:1,at:1100,kind:'return'},null],ball:{...before.ball}};launchRoom(after,0,.2,.5,'return');
+ return {before,after};}
+function play(c,{exact=false,from=1000}={}){const {before,after}=states(),pose=idlePose(Infinity,0,'right'),frames=[];
+ for(let now=from;now<1500;now+=1000/144){const s=now<1100?before:after;c.render(s,{pose,tracking:true,now,ballAge:0,exact});
+  const d=c.lastDraw(),rk=d.racket,head=rk?racketGeometry(rk.wrist,rk.elbow,rk.side,rk.angle,rk.orient).head:null;frames.push({now,p:d.ball.p,hit:d.ball.hit,head});}
+ return frames;}
+
+test('P1.9 impact visible : la balle touche le centre du tamis dessiné, sans saut, puis repart et retrouve sa trajectoire',()=>{
+ globalThis.devicePixelRatio=1;try{
+  const f=play(court()),ref=play(court(),{from:1100.0001}),contact=f.filter(x=>x.hit==='contact');
+  const before=f.filter(x=>x.now<1100);assert.ok(dist(before.at(-1).p,before.at(-1).head)>.5,'la balle arrivait loin du tamis (>50 cm)');
+  assert.equal(contact.length,1,'une image de contact');assert.ok(dist(contact[0].p,contact[0].head)<1e-9,'balle au centre du tamis : '+dist(contact[0].p,contact[0].head));
+  let jump=0;for(let k=1;k<f.length;k++)jump=Math.max(jump,dist(f[k].p,f[k-1].p));
+  console.log('[P1.9 impact] écart avant frappe '+(dist(before.at(-1).p,before.at(-1).head)*100).toFixed(0)+' cm · contact '+(dist(contact[0].p,contact[0].head)*1000).toFixed(3)+' mm · plus grand pas entre deux images '+(jump*100).toFixed(1)+' cm');
+  assert.ok(jump<.3,'aucun saut de plus de 30 cm entre deux images (144 Hz) : '+jump);
+  const late=f.filter(x=>x.now>=1100+70+150+1);assert.ok(late.length>20);
+  for(const x of late){const y=ref.find(r=>Math.abs(r.now-x.now)<.01);if(y){assert.deepEqual(x.p,y.p,'trajectoire vraie retrouvée');assert.equal(x.hit,undefined);}}
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('P1.9 impact visible : rien à l’ouverture de page sur un coup déjà joué, rien en « Contact tamis »',()=>{
+ globalThis.devicePixelRatio=1;try{
+  assert.ok(play(court(),{from:1100}).every(x=>x.hit===undefined),'ouverture après le coup');
+  assert.ok(play(court(),{exact:true}).every(x=>x.hit===undefined),'image exacte');
+ }finally{delete globalThis.devicePixelRatio;}
+});
