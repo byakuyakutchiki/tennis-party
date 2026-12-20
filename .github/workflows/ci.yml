@@ -5,6 +5,8 @@ permissions:
 jobs:
   test:
     strategy:
+      # Each system reports its own full result (an Ubuntu failure no longer cancels Windows before its summary, 0124-G).
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -14,3 +16,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm test
+      # Wall-clock route tests (TP-C01 P1, A04): load signal kept and published, not blocking (0122-C §5, 0124-G).
+      - name: Charge réelle (temps mural, non bloquant)
+        if: always()
+        continue-on-error: true
+        run: npm run test:charge

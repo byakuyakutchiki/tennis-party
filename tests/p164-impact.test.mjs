@@ -73,7 +73,7 @@ async function server(t){
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // Wait for the server's decision itself (≤ 800 ms) rather than a fixed delay: under CPU load the test's own requests are slow.
 const decided=async(app,n=1)=>{for(let k=0;k<80&&app.contact.decisions.length<n;k++)await wait(10);};
-test('A04 routes red→green: the published contact event carries the exact centre and time (no 2.5 mm rounding) and the drawn geometry reference', async t=>{
+test('TEMPS RÉEL A04 routes red→green: the published contact event carries the exact centre and time (no 2.5 mm rounding) and the drawn geometry reference',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (tests/p165-horloge)'}, async t=>{
  const {app,post,admin,token}=await server(t),Lr=app.g.depths[0];
  app.g.ball={x:Lr+12+300*.12,y:270,z:60,vx:-300,vy:0,vz:0,bounces:1,hitter:1};app.g.phase='playing';
  for(let k=0;k<4;k++){await post('/api/pose',{token,position:0,angle:0,source:'motion',q:FACING,at:performance.now(),clock:{offset:0,rtt:2}});await wait(30);}

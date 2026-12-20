@@ -149,7 +149,7 @@ async function playScene({app,post,admin,token},{dx=0,speed=3}){
  return {sw,tc,bx,bz,e};
 }
 
-test('ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → returned FROM the ball centre at t_c', async t=>{
+test('TEMPS RÉEL ROUTES TP-C01 P1 (red before): real stroke + bed on the ball path → returned FROM the ball centre at t_c',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (tests/p165-horloge)'}, async t=>{
  const s=await server(t,{contact:{D:150,margin:0}});assert.equal(s.start.status,200);
  const {sw,tc,e}=await playScene(s,{});
  assert.equal(sw.body.reason,'candidate','the stroke opens a candidate, it does not hit by itself');
