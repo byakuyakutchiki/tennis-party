@@ -363,3 +363,26 @@ résolveur de contact (jalon 1) ──► t_c, normale, vitesse de tête (vecteu
    - de l'architecture : loi du tamis, puis assistance par axe, puis mode fantôme ;
    - de l'ordre proposé (porte 0119-G avant le lot A).
 2. À Ludovic : **valider l'ordre**. Je ne commence rien avant votre retour.
+
+## 8. Erratum (après 0121-G)
+
+Les deux imprécisions relevées par ChatGPT sont exactes. Je les ai vérifiées.
+
+1. **O4 :** « la balle ne touche jamais le sol » est faux.
+   - Sur certains calages des ticks, la balle touche bien le sol : le minimum mesuré est de 0 cm.
+   - Formulation correcte : selon le calage, la balle dessinée passe en médiane 6,3 cm (ticks de 33 ms) ou 10,8 cm (47 ms) au-dessus du sol, et au pire 12,6 ou 18 cm.
+   - Après la borne `z ≥ R_vue`, l'écart maximal entre la surface et le sol est de 7,6 cm ou 13 cm.
+   - La preuve du lot A devra porter sur le dessin réel (`lastDraw`), pas seulement sur `view-time`.
+2. **O8 / C5 :** les 38 à 51 km/h sont la **composante horizontale** `vx`, pas la vitesse totale.
+   - En norme, pour C1 (1,20 m, `aim` = 0) : √(10,63² + 10,44²) = 14,90 m/s, soit **53,6 km/h** à P = 0 ; √(14,25² + 7,46²) = 16,08 m/s, soit **57,9 km/h** à P = 100.
+
+Autres points de 0121-G retenus pour les contrats à venir :
+- **Lot A découpé :**
+  - A0 : extraction du module de physique, avec parité stricte et sans changement de comportement ;
+  - A1 : rebond ;
+  - A2 : filet ;
+  - A3 : rayon et assistance.
+- **Filet :** balayer la sphère contre la géométrie dessinée du filet.
+- **Rayon :** pas de sphère dessinée plus grande que la sphère physique en mode strict. Garder l'aide actuelle tant que la comparaison des deux rayons n'est pas faite.
+- **Mode fantôme :** il couvre aussi les rencontres rejetées par `separates`. `separates` reste un garde-fou.
+- **88 ms :** c'est un budget théorique, pas une latence humaine mesurée.
