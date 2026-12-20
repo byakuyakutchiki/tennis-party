@@ -7,7 +7,7 @@ const gate=createSwingGate();let hitBusy=false;
 // P1.4: gesture features for the TV diagnostic only; heading = racket frame of the last centring.
 const strokes=createStrokeFeatures();let heading=null,grip=null,gripEpoch=0;
 const candidate=()=>$('detector').value==='candidate';
-import {pinFromHash} from './join.js';
+import {pinFromHash,sessionLost} from './join.js';
 // Version proof: the build seen at load is this page's; a different one later (server switched) asks for a reload.
 {let first=null;const check=()=>fetch('/api/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{const b=h.build;if(!b)return;first??=b.id;document.getElementById('buildInfo').textContent='version '+b.version+' · '+b.commit+(b.dirty?' (modifiée)':'');document.getElementById('staleBanner').hidden=b.id===first;}).catch(()=>{});check();setInterval(check,5000);}
 import {createRecorder} from './rec.js';
@@ -20,7 +20,9 @@ let session=null,aim=0,last=-Infinity,motionOn=false,neutral=null,current=null,a
 const msg=t=>$('message').textContent=t;
 const gestureNames={forehand:'coup droit',backhand:'revers',serve:'service',smash:'smash',rest:'repos immobile',noise:'déplacement sans frappe'};
 const labels={tracking_lost:'Suivi du corps absent — replace-toi dans le champ de la caméra',height:'Attends que la balle soit à hauteur de frappe',recorded:'Geste enregistré — match inchangé par cette frappe',waiting_players:'Attente du deuxième joueur — ou active le mode solo sur la TV',other_serve:'Service adverse',cooldown:'Patiente entre deux frappes',other_turn:'La balle part vers l’adversaire',too_far:'Balle hors de la zone de frappe',out_of_reach:'Rapproche la raquette de la balle',finished:'Partie terminée',not_joined:'Joueur absent',serve:'Service réussi !',return:'Belle frappe !',practice_no_ball:'Entraînement sans balle : regarde la TV',candidate:'Geste reçu — le tamis décide (regarde la TV)',contact_no_clock:'Heure du geste inconnue : recentre la raquette',duplicate:'Un seul geste par balle'};
-async function post(path,data){const start=performance.now();const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(3000)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);$('link').textContent='PC : réponse '+Math.round(performance.now()-start)+' ms';return d;}
+async function post(path,data){const start=performance.now();const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(3000)});const d=await r.json();if(!r.ok){if(session&&sessionLost(r.status,d.error))lost();throw Error(d.error||'Erreur '+r.status);}$('link').textContent='PC : réponse '+Math.round(performance.now()-start)+' ms';return d;}
+// P1.9 : session perdue (serveur relancé, places libérées) — plus de « Prêt ! » trompeur : retour à la connexion.
+function lost(){session=null;sessionStorage.removeItem('tennis-token');stopMotion();$('controls').hidden=true;$('join').hidden=false;$('pin').value='';msg('Nouvelle partie sur la TV : rescanne le QR code ou tape le nouveau code.');}
 function joined(s){session=s;sessionStorage.setItem('tennis-token',s.token);$('join').hidden=true;$('controls').hidden=false;$('player').textContent='Joueur '+(s.slot+1);msg('Prêt !');}
 const saved=sessionStorage.getItem('tennis-token');if(saved)post('/api/join',{token:saved}).then(joined).catch(()=>sessionStorage.removeItem('tennis-token'));
 $('join').onsubmit=async e=>{e.preventDefault();try{joined(await post('/api/join',{name:$('name').value,pin:$('pin').value}));}catch(e){msg(e.message);}};
