@@ -1,12 +1,15 @@
 // Room game mode only: spatial placement and an original arcade ballistic ball.
 // Existing arcade engine remains in its old branch for tilt/assist/camera.
-export const ROOM_W=960,ROOM_H=540,GRAVITY=395,NET_HEIGHT=37,ROOM_MAX_AGE=350,HEIGHT_MIN=8,HEIGHT_MAX=126;
+// A0-physique: the ball flight (gravity, net, volume, ground) lives in ball-physics.js; re-exported here unchanged.
+import {advance,GRAVITY,NET_HEIGHT,ROOM_H,ROOM_X_MIN,ROOM_X_MAX,UNITS_PER_M} from './ball-physics.js';
+export {GRAVITY,NET_HEIGHT,ROOM_H,ROOM_X_MIN,ROOM_X_MAX,UNITS_PER_M};
+export const ROOM_W=960,ROOM_MAX_AGE=350,HEIGHT_MIN=8,HEIGHT_MAX=126;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const baseLine=i=>i===0?100:860;
 // P1.6a (0094-G): the 3D room court has the real length, 23.77 m, at 40 units per metre around the net (x=480):
 // baselines at 480 ∓ 475, service lines at 480 ∓ 256. Each player stands 1 m behind his baseline. The width,
 // the lateral movement and the units (gravity, net height) are unchanged. The classic modes keep baseLine.
-export const UNITS_PER_M=40,BASELINE_HALF=475,SERVICE_HALF=256,ROOM_BACK=40,ROOM_X_MIN=-300,ROOM_X_MAX=1260;
+export const BASELINE_HALF=475,SERVICE_HALF=256,ROOM_BACK=40;
 export const roomBase=i=>i===0?480-BASELINE_HALF-ROOM_BACK:480+BASELINE_HALF+ROOM_BACK;
 // Ball radius in metres: ONE value for the render and the string-bed contact diagnostic (real ball: 0.0335 m).
 export const BALL_SIZES={real:.0335,visible:.05,old:.10};
@@ -59,20 +62,13 @@ export function tickRoom(g,dt,now,swing){
    if(Math.abs(ball.x-line)<=95&&Math.abs(ball.y-g.paddles[ai])<=68&&ball.z>=HEIGHT_MIN&&ball.z<=HEIGHT_MAX)swing(g,ai,now,.55*Math.sin(now/820),.36);
   }
  }
- const steps=Math.max(1,Math.ceil(dt*120)),h=dt/steps;
- for(let k=0;k<steps&&g.phase==='playing';k++){
-  const q=g.ball,px=q.x,pz=q.z,py=q.y;
-  q.x+=q.vx*h;q.y+=q.vy*h;q.z+=q.vz*h-GRAVITY*h*h*.5;q.vz-=GRAVITY*h;
-  if((px<480&&q.x>=480)||(px>480&&q.x<=480)){
-   const t=(480-px)/(q.x-px),z=pz+(q.z-pz)*t,y=py+(q.y-py)*t;
-   if(z<=NET_HEIGHT&&y>=0&&y<=ROOM_H){point(g,1-q.hitter);break;}
-  }
-  if(q.x<ROOM_X_MIN||q.x>ROOM_X_MAX||q.y<0||q.y>ROOM_H){point(g,q.bounces>0?q.hitter:1-q.hitter);break;}
-  if(q.z<=0&&q.vz<0){
-   if(q.bounces>0){point(g,q.hitter);break;}
-   // P1.6a: a first bounce beyond the opponent's baseline is out (the court now ends at the painted line).
-   if((q.hitter===0?q.x<=480:q.x>=480)||Math.abs(q.x-480)>BASELINE_HALF||q.y<55||q.y>485){point(g,1-q.hitter);break;}
-   q.bounces=1;q.z=0;q.vz=-q.vz*.73;q.vx*=.88;q.vy*=.88;
-  }
- }
+ // The flight is integrated by ball-physics (it moves g.ball); the rules only decide who wins each event.
+ advance(dt,{ball:()=>g.ball,live:()=>g.phase==='playing',on:(kind,q)=>{
+  if(kind==='net'){point(g,1-q.hitter);return;}
+  if(kind==='out'){point(g,q.bounces>0?q.hitter:1-q.hitter);return;}
+  if(q.bounces>0){point(g,q.hitter);return;}
+  // P1.6a: a first bounce beyond the opponent's baseline is out (the court now ends at the painted line).
+  if((q.hitter===0?q.x<=480:q.x>=480)||Math.abs(q.x-480)>BASELINE_HALF||q.y<55||q.y>485){point(g,1-q.hitter);return;}
+  return 'bounce';
+ }});
 }
