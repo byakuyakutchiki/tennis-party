@@ -66,7 +66,8 @@ test('0126-G §1 option A: no backward refill — a server clock going back does
 });
 test('0126-G §1 option A: no exploitable reset — leave + rejoin, practice stop/start and a reset keep the slot budget', async t=>{
  const env=await openServer(t);await burst(env,1000,8);
- await env.post('/api/leave',{token:env.token});const tk=await env.join();
+ // Leaving ends the training (option off): it is started again before checking that the slot budget was kept.
+ await env.post('/api/leave',{token:env.token});const tk=await env.join();await env.option(true);
  assert.equal(await env.pose(tk,1000),429,'leave + rejoin');
  await env.option(false);await env.option(true);
  assert.equal(await env.pose(tk,1000),429,'option off then on');
