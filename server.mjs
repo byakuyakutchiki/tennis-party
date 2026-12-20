@@ -21,6 +21,9 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
  // clock, unchanged. A test may inject {now, manual:true}: then no timer runs and app.tick() advances the game explicitly.
  const nowMs=()=>clock.now();
  const g=newGame(),sessions=[null,null],streams=new Set();let serial=0;const admin=token();
+ // 0126-G §1: /api/pose budget per player SLOT, on server arrival time only (never the phone's clock): kept across
+ // leave/join, reset and option toggling, so none of them refills it. Used as a token bucket under « Contact tamis ».
+ const poseBudget=[0,1].map(()=>({tokens:8,at:-Infinity}));
  const roster=()=>{g.players=sessions.map(s=>s?.name??null);g.aiSlot=null;if(g.mode==='solo'&&sessions.filter(Boolean).length===1){g.aiSlot=sessions[0]?1:0;g.players[g.aiSlot]='Coach IA';}reset(g);};
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  // P1.4 diagnostic side channel (server clock t, timed swings, phone racket frame, gesture features).
@@ -198,7 +201,10 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
  if(p==='/api/rec'){if(typeof d.on!=='boolean')return send(res,400,{error:'on attendu'});if(!d.on){sessions[i].recBeat=null;return send(res,200,{ok:true,on:false});}
   if(g.training)return send(res,409,{error:'Entraînement libre en cours sur la TV : il n’enregistre rien. Clique « Retour » sur la TV avant d’enregistrer'});sessions[i].recBeat=nowMs();return send(res,200,{ok:true,on:true});}
  if(p==='/api/leave'){if(trials.owns(sessions[i].serial))trials.cancelActive('Manette déconnectée');sessions[i]=null;diag.racket[i]=null;roster();broadcast();return send(res,200,{ok:true});}
- if(p==='/api/pose'){if(!Number.isFinite(d.position)||!Number.isFinite(d.angle))return send(res,400,{error:'Pose invalide'});const now=nowMs();if(now-sessions[i].lastPose<25)return send(res,429,{error:'Cadence excessive'});sessions[i].lastPose=now;pose(g,i,d.position,d.angle,d.source);
+ if(p==='/api/pose'){if(!Number.isFinite(d.position)||!Number.isFinite(d.angle))return send(res,400,{error:'Pose invalide'});const now=nowMs(),bk=poseBudget[i];bk.tokens=Math.min(8,bk.tokens+Math.max(0,now-bk.at)/25);bk.at=Math.max(bk.at,now);
+  // Contact tamis: up to 8 queued arrivals in a row (a server stall delivers them together), refilled by 1 every 25 ms.
+  // Without it: unchanged, 25 ms between two admitted arrivals (the bucket is still spent, so toggling buys nothing).
+  if(contactOn()?bk.tokens<1:now-sessions[i].lastPose<25)return send(res,429,{error:'Cadence excessive'});bk.tokens=Math.max(0,bk.tokens-1);sessions[i].lastPose=now;pose(g,i,d.position,d.angle,d.source);
  // P1.4a: full phone orientation in the racket frame (unit quaternion), with its sensing time on the server clock.
  const q=g.poses[i].source==='motion'&&Array.isArray(d.q)&&d.q.length===4&&d.q.every(Number.isFinite)&&Math.abs(Math.hypot(...d.q)-1)<.05?d.q.map(x=>Math.round(x*1e4)/1e4):null,pc=validClock(d.clock);
  diag.racket[i]=q?{q,grip:Number.isInteger(d.grip)&&d.grip>=0?d.grip:0,at:r1(now),sensed:pc&&Number.isFinite(d.at)?r1(d.at+pc.offset):null,uncertainty:pc?r1(pc.rtt/2):null}:null;
