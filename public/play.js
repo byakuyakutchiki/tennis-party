@@ -448,7 +448,9 @@ function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visual
    if(!f.ball&&state.phase==='playing'){view.missing.balle=(view.missing.balle??0)+1;}}
   // A1: a bounce key frame that cannot be drawn exactly (anchor or pose missing at T_vue) is counted missing, not shown.
   else{if(f.bounce)view.bounceStats.missing++;if(f.impact){view.impactMissing=(view.impactMissing??0)+1;view.impact=null;}if(state?.phase==='playing'){view.fallbacks++;const k=!f.anchor?'ancre':'pose';view.missing[k]=(view.missing[k]??0)+1;}}}
- const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,now:t,ballRadius:radius,exact});
+ const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,now:t,ballRadius:radius,exact,
+  // P1.8: age of the ball state on the SERVER clock (synchronised), so the match view draws the ball where it is now.
+  ballAge:renderState===state&&sn!==null&&Number.isFinite(state?.ballAt)?sn-state.ballAt:null});
  // A1 bounce frame: gap between the DRAWN ball surface and the ground (court metres), read back on the draw data.
  // Counted as drawn only once the renderer really drew the ball (0138-G), otherwise missing.
  if(bounce){const d=renderer?.lastDraw?.();if(d?.ball)view.bounceStats.drawn++;else view.bounceStats.missing++;view.bounceFrames=[...(view.bounceFrames??[]),{T:bounce.T,seq:bounce.ev.seq,end:!!bounce.ev.end,gap:d?.ball?Math.round((d.ball.p[1]-d.ball.radius)*1e6)/1e6:null,wall:Date.now()}].slice(-20);}

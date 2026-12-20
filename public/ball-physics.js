@@ -80,3 +80,16 @@ function advanceSurface(dt,holder,rules,R){
   }
  }
 }
+
+// P1.8 (0152-G / 0153-G) — where the ball IS, t seconds after a published state, for the MATCH view between two server
+// states: the closed-form flight, stopped at the net when the centre crosses it at or under the net height (a fault the
+// server is about to end), with at most one ground contact of the historic law (centre at z = 0, restitution) — the
+// second one ends the point, so the ball stays there. Drawing only: the server, its engine and the judge never call it.
+export function glide(a,t){
+ let s={x:a.x,y:a.y,z:Math.max(0,a.z??0),vx:a.vx??0,vy:a.vy??0,vz:a.vz??0},rem=Math.max(0,t);
+ const tg=(s.vz+Math.sqrt(s.vz*s.vz+2*GRAVITY*s.z))/GRAVITY,tn=s.vx?(NET_X-s.x)/s.vx:-1;
+ if(tn>0&&tn<=rem&&tn<tg){const c=flight(s,tn);if(c.z<=NET_HEIGHT)rem=tn;}
+ if(tg<rem){const b=flight(s,tg);if((a.bounces??0)>0)return {x:b.x,y:b.y,z:0};
+  s={x:b.x,y:b.y,z:0,vx:b.vx*BOUNCE_VXY,vy:b.vy*BOUNCE_VXY,vz:-b.vz*BOUNCE_VZ};rem-=tg;}
+ const f=flight(s,rem);return {x:f.x,y:f.y,z:Math.max(0,f.z)};
+}
