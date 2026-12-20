@@ -26,6 +26,9 @@ const {createApp}=await import(pathToFileURL(join(REPO,'server.mjs')).href);
 const app=createApp({pin:'123456',captures:pathToFileURL(CAP+sep)});await new Promise(r=>app.server.listen(3190,'127.0.0.1',r));
 // Every way out (normal end, failed check, exception) writes the ordered results and closes the server and Chrome.
 let chrome=null,finished=false;const results=[];
+// 20/12 (found after the player's session): on Windows ChildProcess.kill() stops only the launcher — the headless browser,
+// its GPU and renderer processes kept running the game page (11 left since noon, CPU at 100 %). Kill the whole tree.
+const killChrome=()=>{if(!chrome?.pid)return;if(process.platform==='win32')spawnSync('taskkill',['/PID',String(chrome.pid),'/T','/F'],{stdio:'ignore'});else chrome.kill();chrome=null;};
 const finish=(error=null)=>{if(finished)return;finished=true;let AFTER;try{AFTER=repoState();}catch(e){AFTER={sha:null,dirty:String(e.message)};}const failed=results.filter(r=>!r.ok).length;
  let ok=!error&&failed===0&&results.length===EXPECTED&&AFTER.sha===BEFORE.sha&&!AFTER.dirty;
  const out={synthetique:true,sha:BEFORE.sha,shaApres:AFTER.sha,propreAvant:!BEFORE.dirty,propreApres:!AFTER.dirty,attendu:EXPECTED,total:results.length,reussis:results.length-failed,echecs:failed,erreur:error?String(error.stack??error):null,valide:ok,resultats:results};
@@ -33,9 +36,9 @@ const finish=(error=null)=>{if(finished)return;finished=true;let AFTER;try{AFTER
  const text=JSON.stringify(out,null,1);let saved=null;try{writeFileSync(join(OUT,'resultats.json'),text);if(readFileSync(join(OUT,'resultats.json'),'utf8')!==text)throw Error('relecture différente');}catch(e){saved=e;}
  if(saved){ok=false;console.log('ÉCHEC sauvegarde de resultats.json : '+saved.message);}
  console.log((ok?'RECETTE VALIDE':'RECETTE NON VALIDE')+' : '+out.reussis+'/'+EXPECTED+(results.length!==EXPECTED?' (total '+results.length+')':'')+(AFTER.sha!==BEFORE.sha?' · SHA changé pendant l’essai '+AFTER.sha:'')+(AFTER.dirty?' · dépôt modifié pendant l’essai':'')+(error?' · erreur : '+error:''));
- try{chrome?.kill();}catch{}try{app.close();app.server.closeAllConnections?.();}catch{}process.exitCode=ok?0:1;};
+ try{killChrome();}catch{}try{app.close();app.server.closeAllConnections?.();}catch{}process.exitCode=ok?0:1;};
 process.on('uncaughtException',e=>{finish(e);process.exit(1);});process.on('unhandledRejection',e=>{finish(e);process.exit(1);});
-process.on('exit',()=>{finish(Error('sortie prématurée'));try{chrome?.kill();}catch{}});
+process.on('exit',()=>{finish(Error('sortie prématurée'));try{killChrome();}catch{}});
 const U='http://localhost:3190',sleep=ms=>new Promise(r=>setTimeout(r,ms)),log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
 const host=await (await fetch(U+'/api/host')).json();
 await fetch(U+'/api/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin:host.admin,mode:'solo'})});
