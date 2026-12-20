@@ -1,0 +1,54 @@
+# Preuves A1 (SYNTHÉTIQUES) : transforme le paquet de transit (release brouillon du dépôt privé, hors Git) en artefact
+# GitHub Actions nommé d'après le SHA exact testé, après vérification de l'empreinte du paquet, de chaque fichier, du SHA
+# porté par la géométrie, de la recette (80/80, dépôt propre avant et après, même SHA) et de l'image exacte du rebond.
+name: Preuves A1 (artefact)
+on:
+  push:
+    branches: [claude/p17-preuves-a1]
+    paths: [preuves/source.json, .github/workflows/preuves-a1.yml]
+permissions:
+  contents: write
+jobs:
+  artefact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Télécharger le paquet, vérifier les empreintes, le SHA testé, la recette et le rebond
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET=$(jq -r .asset_id preuves/source.json)
+          ZIPSHA=$(jq -r .zip_sha256 preuves/source.json)
+          SHA=$(jq -r .sha_teste preuves/source.json)
+          git cat-file -e "$SHA^{commit}"
+          git merge-base --is-ancestor "$SHA" HEAD
+          echo "cette branche part bien du SHA testé $SHA"
+          gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$ASSET" > paquet.zip
+          echo "$ZIPSHA  paquet.zip" | sha256sum -c
+          mkdir out
+          unzip -q paquet.zip -d out
+          (cd out && sha256sum -c --strict MANIFEST.sha256) > verif.txt
+          ATTENDUS=$(wc -l < out/MANIFEST.sha256)
+          VERIFIES=$(grep -c ': OK$' verif.txt)
+          echo "fichiers vérifiés : $VERIFIES / $ATTENDUS"
+          test "$VERIFIES" -eq "$ATTENDUS"
+          test "$(find out -type f ! -name MANIFEST.sha256 | wc -l)" -eq "$ATTENDUS"
+          test "$(jq -r .sha out/p164-geometrie.json)" = "$SHA"
+          R=out/recettes/resultats.json
+          test "$(jq -r '[.valide,.sha==.shaApres,.propreAvant,.propreApres,.total,.reussis,(.resultats|length),([.resultats[]|select(.ok)]|length)]|map(tostring)|join(" ")' "$R")" = "true true true true 80 80 80 80"
+          test "$(jq -r .sha "$R")" = "$SHA"
+          echo "recette : 80/80 valide sur $SHA, dépôt propre avant et après"
+          B=out/p17-rebond.json
+          test "$(jq -r '[.imageRebond.T==.evenementServeur.t, (.imageRebond.gap|fabs)<=0.001, .evenementServeur.capped!=true, .compteurs.late==0, .compteurs.missing==0, .compteurs.skipped==0]|map(tostring)|join(" ")' "$B")" = "true true true true true true"
+          echo "rebond : une image exactement à t_b, surface dessinée au sol à ±1 mm, rien de tardif, manqué ni sauté"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preuves-a1-${{ env.SHA }}
+          path: out/
+          retention-days: 90
+          if-no-files-found: error
