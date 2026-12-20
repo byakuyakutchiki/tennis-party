@@ -1,0 +1,34 @@
+# Preuves du jalon 1 (SYNTHÉTIQUES) : transforme le paquet de transit (release brouillon du dépôt privé, hors Git) en
+# artefact GitHub Actions nommé d'après le SHA exact testé, après vérification de l'empreinte du paquet et de chaque fichier.
+name: Preuves jalon 1 (artefact)
+on:
+  push:
+    branches: [claude/p164-preuves]
+    paths: [preuves/source.json, .github/workflows/preuves.yml]
+permissions:
+  contents: write
+jobs:
+  artefact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Télécharger le paquet, vérifier les empreintes et le SHA testé
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSET=$(jq -r .asset_id preuves/source.json); ZIPSHA=$(jq -r .zip_sha256 preuves/source.json); SHA=$(jq -r .sha_teste preuves/source.json)
+          git cat-file -e "$SHA^{commit}" && echo "SHA testé présent dans le dépôt : $SHA"
+          git merge-base --is-ancestor "$SHA" HEAD && echo "cette branche part bien du SHA testé"
+          gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$ASSET" > paquet.zip
+          echo "$ZIPSHA  paquet.zip" | sha256sum -c
+          mkdir out && unzip -q paquet.zip -d out && cd out && sha256sum -c MANIFEST.sha256 | tail -3 && echo "fichiers vérifiés : $(wc -l < MANIFEST.sha256)"
+          jq -r '.sha' p164-geometrie.json | grep -qx "$SHA" && echo "p164-geometrie.json porte le SHA testé"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preuves-jalon1-${{ env.SHA }}
+          path: out/
+          retention-days: 90
+          if-no-files-found: error
