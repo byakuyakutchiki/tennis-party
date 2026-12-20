@@ -13,14 +13,22 @@ const fin=Number.isFinite,lerp=(a,b,k)=>a+(b-a)*k;
 export const VIEW_HOLD_MS=60;
 export function createViewTrack({span=3000}={}){
  return {balls:[],anchors:[],poses:[],seq:null,lastT:-Infinity,violations:0,fallbacks:0,missing:{},span,surface:0,bounceKeys:[],bounceSeq:0,
-  bounceStats:{shown:0,late:0,cancelled:0,duplicate:0,capped:0,lost:0,skipped:0,missing:0}};
+  bounceStats:{presented:0,drawn:0,late:0,cancelled:0,duplicate:0,capped:0,lost:0,skipped:0,missing:0}};
 }
 // New training: everything (samples, keys, counters, event numbering) starts again.
 export function resetViewTrack(v){for(const k of Object.keys(v))delete v[k];Object.assign(v,createViewTrack());}
 const state=p=>{const o={x:p.x,y:p.y,z:p.z};if([p.vx,p.vy,p.vz].every(fin))Object.assign(o,{vx:p.vx,vy:p.vy,vz:p.vz});if(fin(p.bounces))o.bounces=p.bounces;return o;};
 const trim=(a,t,span)=>{while(a.length&&a[0].t<t-span)a.shift();};
 // Ball sample (game units) or a break (null: point over, new rally) at server time t; strictly increasing times.
-export function pushBall(v,t,p,{epoch}={}){if(!fin(t))return;const last=v.balls.at(-1);if(last&&t<=last.t)return;v.balls.push({t,p:p?state(p):null,e:epoch});trim(v.balls,t,v.span);}
+// cappedAt (0138-G): the server's last capped tick — if it falls after the previous sample, the interval up to this one was
+// only partly simulated: a hole (this sample itself is a real state).
+export function pushBall(v,t,p,{epoch,cappedAt}={}){if(!fin(t))return;const last=v.balls.at(-1);if(last&&t<=last.t)return;
+ v.balls.push({t,p:p?state(p):null,e:epoch,...(last&&fin(cappedAt)&&cappedAt>last.t&&cappedAt<=t?{capped:true}:{})});trim(v.balls,t,v.span);}
+// One server snapshot, exactly as the page applies it (« Contact tamis »): radius of the training, contact event, bounce
+// events, then the tick sample with its path epoch and capped mark.
+export function ingestSnapshot(v,s,radius){const R=s.training?.contact?.radius??radius;if(fin(R))v.surface=R*40;
+ if(s.contactEvent)applyContact(v,s.contactEvent);for(const e of s.bounceEvents??[])applyBounce(v,e);
+ pushBall(v,s.phase==='playing'&&fin(s.ballAt)?s.ballAt:s.t,s.phase==='playing'?s.ball:null,{epoch:s.ballEpoch,cappedAt:s.ballCappedAt});}
 export function pushAnchor(v,t,paddle,depth){if(!fin(t)||!fin(paddle))return;const last=v.anchors.at(-1);if(last&&t<=last.t)return;v.anchors.push({t,paddle,depth});trim(v.anchors,t,v.span);}
 export function pushPose(v,t,pose){if(!fin(t))return;const last=v.poses.at(-1);if(last&&t<=last.t)return;v.poses.push({t,pose:pose??null});trim(v.poses,t,v.span);}
 // Server contact event {seq, t, x, y, z}: the outgoing path starts at the ball centre at t_c.
@@ -32,7 +40,7 @@ export function applyContact(v,ev){
  if(!ev||ev.seq===v.seq||!fin(ev.t))return false;v.seq=ev.seq;v.accepted=(v.accepted??0)+1;
  if(ev.t<=v.lastT)v.violations++;else v.impact=ev;v.cut={t:ev.t,epoch:ev.epoch};
  const keep=(v.bounceKeys??[]).filter(k=>k.t<=ev.t);if(v.bounceStats)v.bounceStats.cancelled+=(v.bounceKeys??[]).length-keep.length;v.bounceKeys=keep;
- v.balls=v.balls.filter(b=>b.t<ev.t);v.balls.push({t:ev.t,p:state(ev),e:ev.epoch});return true;
+ v.balls=v.balls.filter(b=>b.t<ev.t);v.balls.push({t:ev.t,p:state(ev),e:ev.epoch,cut:true});return true;
 }
 // Server bounce event {seq, epoch, t, x, y, z, vBefore, vAfter, end, capped}: numbered (duplicates and gaps counted); a
 // capped one is only counted (its interval is a hole: the samples around it differ in bounces); one of the old path after
@@ -43,7 +51,8 @@ export function applyBounce(v,ev){
  if(ev.seq<=v.bounceSeq){st.duplicate++;return false;}
  if(v.bounceSeq&&ev.seq>v.bounceSeq+1)st.lost+=ev.seq-v.bounceSeq-1;v.bounceSeq=ev.seq;
  if(ev.capped){st.capped++;return false;}
- if(v.cut&&ev.t>v.cut.t&&ev.epoch!==v.cut.epoch){st.cancelled++;return false;}
+ // Only the path REPLACED by the contact (an older epoch) is cancelled after t_c — never a later rally (0138-G).
+ if(v.cut&&ev.t>v.cut.t&&fin(ev.epoch)&&fin(v.cut.epoch)&&ev.epoch<v.cut.epoch){st.cancelled++;return false;}
  const s={t:ev.t,p:state({x:ev.x,y:ev.y,z:ev.z,...(ev.end?ev.vBefore:ev.vAfter),bounces:ev.bounces}),e:ev.epoch,bounce:true,...(ev.end?{end:true}:{})};
  const i=v.balls.findIndex(b=>b.t>=ev.t);if(i<0)v.balls.push(s);else v.balls.splice(i,v.balls[i].t===ev.t?1:0,s);
  if(ev.t<=v.lastT)st.late++;else{v.bounceKeys.push({seq:ev.seq,t:ev.t,ev});v.bounceKeys.sort((a,b)=>a.t-b.t);}
@@ -52,9 +61,11 @@ export function applyBounce(v,ev){
 function around(list,T){let a=null,b=null;for(const s of list){if(s.t<=T)a=s;else{b=s;break;}}return {a,b};}
 export function ballAt(v,T){const {a,b}=around(v.balls,T);if(!a?.p)return null;if(a.end)return T===a.t?{x:a.p.x,y:a.p.y,z:a.p.z}:null;
  if(!fin(a.p.vx)){if(b?.p)return lerpP(a.p,b.p,(T-a.t)/(b.t-a.t));return T-a.t<=VIEW_HOLD_MS?{x:a.p.x,y:a.p.y,z:a.p.z}:null;}
- // Flown from `a` only: valid until the next sample, even when that one starts another path (a contact at its t); never
- // across a bounce of the same path the view has no event for (bounces differ without a bounce sample).
- if(b?.p&&b.e===a.e&&!b.bounce&&fin(a.p.bounces)&&fin(b.p.bounces)&&b.p.bounces!==a.p.bounces)return null;
+ // Flown from `a` only: valid until the next sample when that one starts the path of an accepted contact (cut); never
+ // across a capped interval, another path without contact (0138-G), nor a bounce of the same path the view has no event
+ // for (bounces differ without a bounce sample).
+ if(b&&b.capped)return null;
+ if(b?.p&&(b.e!==a.e&&!b.cut||b.e===a.e&&!b.bounce&&fin(a.p.bounces)&&fin(b.p.bounces)&&b.p.bounces!==a.p.bounces))return null;
  if(!b?.p&&T-a.t>VIEW_HOLD_MS)return null;
  const f=flight(a.p,(T-a.t)/1000);return v.surface>0&&f.z<v.surface-1e-6?null:{x:f.x,y:f.y,z:f.z};}
 const lerpP=(a,b,k)=>({x:lerp(a.x,b.x,k),y:lerp(a.y,b.y,k),z:lerp(a.z,b.z,k)});
@@ -79,5 +90,5 @@ export function presentAt(v,now,D){
  if(hit){for(const k of due.filter(k=>k.t<ev.t)){keys.splice(keys.indexOf(k),1);st.skipped++;}}
  else if(due.length){key=due[0];keys.splice(keys.indexOf(key),1);}
  const T=hit?ev.t:key?key.t:desired,ball=ballAt(v,T);v.lastT=T;
- if(key){if(ball)st.shown++;else st.missing++;}
+ if(key){if(ball)st.presented++;else st.missing++;}
  return {T,ball,anchor:anchorAt(v,T),pose:poseAt(v,T),impact:hit?ev:null,bounce:key&&ball?key.ev:null};}

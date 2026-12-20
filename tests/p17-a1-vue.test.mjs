@@ -68,7 +68,8 @@ for(const step of [33,47])test('A1 R8 ('+step+' ms ticks, D = 120 ms, 60 Hz): on
    assert.ok(d.p[1]-d.radius>=-1e-6,'drawn ball under the ground at '+(f.T-T0));const e=exact(f.T);close(d.p[1],e.z/X.U,.001,'drawn height at '+(f.T-T0));
    if(f.bounce)bounceFrames.push({T:f.T,gap:d.p[1]-d.radius});}
   assert.equal(bounceFrames.length,1,JSON.stringify(bounceFrames));close(bounceFrames[0].T,tb,1e-9,'frame at t_b');close(bounceFrames[0].gap,0,.001,'surface on the ground');
-  assert.equal(v.bounceStats.shown,1);assert.ok(frames>40);
+  // 0138-G (declared): the view counts « presented »; « drawn » is counted by the page once the renderer really drew it.
+  assert.equal(v.bounceStats.presented,1);assert.ok(frames>40);
  }finally{delete globalThis.devicePixelRatio;}
 });
 
@@ -100,5 +101,5 @@ test('A1 R9: an end-of-point bounce in the same snapshot as the reset is still s
 });
 test('A1 R9: resetViewTrack clears samples, keys, counters and the event numbering (new training)', ()=>{
  const v=track();V.applyBounce(v,ev(3,T0+100));V.resetViewTrack(v);
- assert.deepEqual([v.balls.length,v.bounceKeys.length,v.bounceSeq,v.bounceStats.shown,v.lastT],[0,0,0,0,-Infinity]);
+ assert.deepEqual([v.balls.length,v.bounceKeys.length,v.bounceSeq,v.bounceStats.presented,v.lastT],[0,0,0,0,-Infinity]);
 });

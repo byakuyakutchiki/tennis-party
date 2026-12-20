@@ -52,7 +52,8 @@ test('A1 R4: a bounce inside a capped interval (one 250 ms stall over it) is pub
 });
 test('A1 R4: the replay after an accepted contact dates its steps from t_c (t0 = tt) and keeps the REAL now for the body freshness', ()=>{
  const src=nl(readFileSync(new URL('../server.mjs',import.meta.url),'utf8'));
- assert.match(src,/tick\(g,dt,nowMs\(\),tt\)/,'replay: tick(g, dt, nowMs(), tt)');assert.match(src,/tick\(g,simDt,now,last\)/,'tick: t0 = last');
+ assert.match(src,/tick\(g,dt,nowMs\(\),tt\)/,'replay: tick(g, dt, nowMs(), tt)');// 0138-G (declared): t0 = last, or the feed instant when the coach launched the ball between two ticks.
+ assert.match(src,/tick\(g,simDt,now,from\)/,'tick: t0 = from');assert.match(src,/from=contactOn\(\)&&feedAt>last\?feedAt:last/,'from = last or the feed instant');
 });
 // Oracle corrected after the first run (declared): this return leaves the volume (x > 1260) before its second bounce, so
 // the point ends « out » and NO end event may be invented; the end event itself is tested on the engine (p17-a1-moteur).

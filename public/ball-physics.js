@@ -63,7 +63,8 @@ function advanceSurface(dt,holder,rules,R){
    }
    if(q.x<ROOM_X_MIN||q.x>ROOM_X_MAX||q.y<0||q.y>ROOM_H){
     const c=[];if(q.x<ROOM_X_MIN)c.push((ROOM_X_MIN-s.x)/s.vx);if(q.x>ROOM_X_MAX)c.push((ROOM_X_MAX-s.x)/s.vx);if(q.y<0)c.push(-s.y/s.vy);if(q.y>ROOM_H)c.push((ROOM_H-s.y)/s.vy);
-    ev.push({kind:'out',tau:Math.min(rem,Math.max(0,...c.filter(Number.isFinite))),o:1});
+    // The FIRST limit crossed wins (0138-G): earliest crossing instant, within [0, rem].
+    const cc=c.filter(Number.isFinite);ev.push({kind:'out',tau:cc.length?Math.min(rem,Math.max(0,Math.min(...cc))):0,o:1});
    }
    if(s.z<R&&s.vz<=0)ev.push({kind:'ground',tau:0,o:2});
    else if(q.z<R||q.z===R&&q.vz<0){const r=(s.vz+Math.sqrt(s.vz*s.vz+2*GRAVITY*(s.z-R)))/GRAVITY;ev.push({kind:'ground',tau:Number.isFinite(r)?Math.min(rem,Math.max(0,r)):0,o:2});}

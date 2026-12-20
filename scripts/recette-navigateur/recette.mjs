@@ -11,7 +11,7 @@ import {mkdirSync,readdirSync,readFileSync,writeFileSync,realpathSync} from 'nod
 import {join,sep,resolve,relative,isAbsolute,dirname,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {existsSync} from 'node:fs';import {fileURLToPath} from 'node:url';
-const REPO=fileURLToPath(new URL('../..',import.meta.url)),EXPECTED=80;if(!process.argv[2])throw Error('dossier de sortie manquant');
+const REPO=fileURLToPath(new URL('../..',import.meta.url)),EXPECTED=81;if(!process.argv[2])throw Error('dossier de sortie manquant');
 const OUT=resolve(process.argv[2]),inRepo=r=>r===''||!r.startsWith('..')&&!isAbsolute(r);
 // Lexical AND real paths (0128-G: a junction or symlink in the parent must not lead back into the repository).
 const outside=p=>!inRepo(relative(resolve(REPO),p))&&!inRepo(relative(realpathSync(REPO),p));
@@ -336,6 +336,11 @@ const indep=await (async dec=>{
  return {min:Math.round(min*10000)/10000,at,n};})(side.dec??{t:0,epoch:-1});
 log('   N1 distance minimale : résolveur',side.dec?.minDistance,'· recalcul indépendant',JSON.stringify(indep));
 check('N1 navigateur : même geste, balle 1 m à côté du tamis → « miss » (jamais non observable), distance minimale = recalcul indépendant à 5 mm près, pas de renvoi',side.dec?.status==='miss'&&indep.n>100&&Math.abs(side.dec.minDistance-indep.min)<=.005&&!side.returned,JSON.stringify({dec:side.dec,indep})+' · '+side.cue);
+// 0138-G: several balls in ONE training (return, then the « immobile » and « côté » balls): every later bounce reaches the
+// screen too — drawn at its exact frame, surface on the ground, none cancelled by the earlier return, lost, late or missing.
+{await until(async()=>((await tv()).bounces??[]).length>=3,4000);const v=await tv(),st=v.bounceStats??{},bf=v.bounces??[];
+ log('   rebonds de la séance',JSON.stringify({st,images:bf.map(b=>({seq:b.seq,end:b.end,gap:b.gap}))}));
+ check('A1 plusieurs balles : chaque rebond des balles suivantes dessiné à son image exacte (surface au sol ±1 mm), aucun annulé, perdu, tardif ni sans données',bf.length>=3&&st.drawn===bf.length&&bf.every(b=>b.gap!==null&&Math.abs(b.gap)<=.001)&&bf.every((b,k)=>!k||b.seq>bf[k-1].seq)&&!st.cancelled&&!st.lost&&!st.late&&!st.missing,JSON.stringify({st,n:bf.length}));}
 const ftOn=await frameTimes();
 log('   temps entre images (ms) sans option p50/p95/max',q(ftOff,.5),q(ftOff,.95),Math.round(Math.max(...ftOff)),'· avec option',q(ftOn,.5),q(ftOn,.95),Math.round(Math.max(...ftOn)));
 check('fluidité mesurée avec l’option (p95 du temps entre images ≤ 1,5 × sans option)',q(ftOn,.95)<=1.5*q(ftOff,.95)+2,JSON.stringify({off:[q(ftOff,.5),q(ftOff,.95)],on:[q(ftOn,.5),q(ftOn,.95)]}));
