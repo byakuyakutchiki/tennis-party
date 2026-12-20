@@ -20,32 +20,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ASSET=$(jq -r .asset_id preuves/source.json); ZIPSHA=$(jq -r .zip_sha256 preuves/source.json); SHA=$(jq -r .sha_teste preuves/source.json)
-          git cat-file -e "$SHA^{commit}" && echo "SHA testé présent dans le dépôt : $SHA"
-          git merge-base --is-ancestor "$SHA" HEAD && echo "cette branche part bien du SHA testé"
+          ASSET=$(jq -r .asset_id preuves/source.json)
+          ZIPSHA=$(jq -r .zip_sha256 preuves/source.json)
+          SHA=$(jq -r .sha_teste preuves/source.json)
+          git cat-file -e "$SHA^{commit}"
+          echo "SHA testé présent dans le dépôt : $SHA"
+          git merge-base --is-ancestor "$SHA" HEAD
+          echo "cette branche part bien du SHA testé"
           gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$ASSET" > paquet.zip
           echo "$ZIPSHA  paquet.zip" | sha256sum -c
-          mkdir out && unzip -q paquet.zip -d out
-          ( cd out && sha256sum -c --strict MANIFEST.sha256 > ../verif.txt )
-          echo "fichiers vérifiés : $(grep -c ': OK
-          echo "SHA=$SHA" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: preuves-jalon1-${{ env.SHA }}
-          path: out/
-          retention-days: 90
-          if-no-files-found: error
- verif.txt) / $(wc -l < out/MANIFEST.sha256)"
-          test "$(grep -c ': OK
-          echo "SHA=$SHA" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: preuves-jalon1-${{ env.SHA }}
-          path: out/
-          retention-days: 90
-          if-no-files-found: error
- verif.txt)" -eq "$(wc -l < out/MANIFEST.sha256)"
-          test "$(jq -r '.sha' out/p164-geometrie.json)" = "$SHA" && echo "p164-geometrie.json porte le SHA testé"
+          mkdir out
+          unzip -q paquet.zip -d out
+          (cd out && sha256sum -c --strict MANIFEST.sha256) > verif.txt
+          ATTENDUS=$(wc -l < out/MANIFEST.sha256)
+          VERIFIES=$(grep -c ': OK$' verif.txt)
+          echo "fichiers vérifiés : $VERIFIES / $ATTENDUS"
+          test "$VERIFIES" -eq "$ATTENDUS"
+          test "$(jq -r .sha out/p164-geometrie.json)" = "$SHA"
+          echo "p164-geometrie.json porte le SHA testé"
           echo "SHA=$SHA" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
