@@ -5,6 +5,7 @@
 // 2. Vue du match, vraie voie de rendu court3d (GL factice) : la balle acceptée rejoint le centre du tamis DESSINÉ, sans saut,
 //    puis repart de la raquette et retrouve exactement sa trajectoire ; rien à l'ouverture de page ni en « Contact tamis ».
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {newGame,reset,setPlacement,bodyPosition,swingResult} from '../engine.mjs';
 import {roomLine,heldBall,launchRoom,roomBase,HEIGHT_MAX} from '../public/room-rules.js';
@@ -38,21 +39,28 @@ function states(){const base={placement:'room',mode:'solo',aiSlot:1,players:['Lu
  const before={...base,strokes:[null,null],ball:{x:roomBase(0)+60,y:310,z:50,vx:-300,vy:0,vz:0,bounces:1,hitter:1}};
  const after={...base,strokes:[{seq:1,at:1100,kind:'return'},null],ball:{...before.ball}};launchRoom(after,0,.2,.5,'return');
  return {before,after};}
-function play(c,{exact=false,from=1000}={}){const {before,after}=states(),pose=idlePose(Infinity,0,'right'),frames=[];
- for(let now=from;now<1500;now+=1000/144){const s=now<1100?before:after;c.render(s,{pose,tracking:true,now,ballAge:0,exact});
+// stroke:false — référence : mêmes états et mêmes instants, mais le coup n'est jamais signalé (trajectoire vraie seule).
+function play(c,{exact=false,from=1000,stroke=true}={}){const {before,after:a}=states(),after=stroke?a:{...a,strokes:[null,null]},pose=idlePose(Infinity,0,'right'),frames=[];
+ for(let now=from;now<1600;now+=1000/144){const s=now<1100?before:after;c.render(s,{pose,tracking:true,now,ballAge:0,exact});
   const d=c.lastDraw(),rk=d.racket,head=rk?racketGeometry(rk.wrist,rk.elbow,rk.side,rk.angle,rk.orient).head:null;frames.push({now,p:d.ball.p,hit:d.ball.hit,head});}
  return frames;}
 
 test('P1.9 impact visible : la balle touche le centre du tamis dessiné, sans saut, puis repart et retrouve sa trajectoire',()=>{
  globalThis.devicePixelRatio=1;try{
-  const f=play(court()),ref=play(court(),{from:1100.0001}),contact=f.filter(x=>x.hit==='contact');
+  const f=play(court()),ref=play(court(),{stroke:false}),contact=f.filter(x=>x.hit==='contact');
   const before=f.filter(x=>x.now<1100);assert.ok(dist(before.at(-1).p,before.at(-1).head)>.5,'la balle arrivait loin du tamis (>50 cm)');
   assert.equal(contact.length,1,'une image de contact');assert.ok(dist(contact[0].p,contact[0].head)<1e-9,'balle au centre du tamis : '+dist(contact[0].p,contact[0].head));
   let jump=0;for(let k=1;k<f.length;k++)jump=Math.max(jump,dist(f[k].p,f[k-1].p));
   console.log('[P1.9 impact] écart avant frappe '+(dist(before.at(-1).p,before.at(-1).head)*100).toFixed(0)+' cm · contact '+(dist(contact[0].p,contact[0].head)*1000).toFixed(3)+' mm · plus grand pas entre deux images '+(jump*100).toFixed(1)+' cm');
   assert.ok(jump<.3,'aucun saut de plus de 30 cm entre deux images (144 Hz) : '+jump);
-  const late=f.filter(x=>x.now>=1100+70+150+1);assert.ok(late.length>20);
-  for(const x of late){const y=ref.find(r=>Math.abs(r.now-x.now)<.01);if(y){assert.deepEqual(x.p,y.p,'trajectoire vraie retrouvée');assert.equal(x.hit,undefined);}}
+  // P1.9b : la balle reste écrasée sur le cordage ~50 ms (3 images à 60 Hz), toujours au centre du tamis dessiné.
+  const dwell=f.filter(x=>x.hit==='dwell');assert.ok(dwell.length>=5,'balle tenue sur le cordage : '+dwell.length+' images à 144 Hz');
+  for(const x of dwell)assert.ok(dist(x.p,x.head)<1e-9,'tenue au centre du tamis');
+  // Après l'impact (70 + 50 + 150 ms), chaque image est identique AU BIT à la référence sans impact (mêmes instants).
+  let same=0;for(let k=0;k<f.length;k++)if(f[k].now>=1100+70+50+150+1){assert.equal(f[k].now,ref[k].now);assert.deepEqual(f[k].p,ref[k].p,'trajectoire vraie retrouvée');assert.equal(f[k].hit,undefined);same++;}
+  assert.ok(same>20,'images comparées : '+same);
+  // Avant le coup, rien ne change non plus.
+  for(let k=0;k<f.length;k++)if(f[k].now<1100)assert.deepEqual(f[k].p,ref[k].p);
  }finally{delete globalThis.devicePixelRatio;}
 });
 
@@ -61,4 +69,13 @@ test('P1.9 impact visible : rien à l’ouverture de page sur un coup déjà jou
   assert.ok(play(court(),{from:1100}).every(x=>x.hit===undefined),'ouverture après le coup');
   assert.ok(play(court(),{exact:true}).every(x=>x.hit===undefined),'image exacte');
  }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('P1.9b impact réaliste : un impact compté par frappe acceptée ; « pok » sur la TV à l’image du contact ; vibration courte du téléphone ; plus d’anneau lumineux',()=>{
+ globalThis.devicePixelRatio=1;try{const c=court();play(c);assert.equal(c.impacts(),1);const n=court();play(n,{stroke:false});assert.equal(n.impacts(),0);}finally{delete globalThis.devicePixelRatio;}
+ const src=p=>readFileSync(new URL('../public/'+p,import.meta.url),'utf8'),pl=src('play.js');
+ assert.ok(pl.includes("if(renderer?.lastDraw?.()?.ball?.hit==='contact')pock();"),'pok à l’image du contact');
+ assert.ok(pl.includes('function pock(){try{audio??=new AudioContext();'),'pok synthétisé');
+ assert.ok(src('controller.js').includes("if(d.reason==='return'||d.reason==='serve')navigator.vibrate?.(30);"),'vibration courte sur frappe acceptée');
+ assert.ok(!/BURST_MS|#f4ffd0/.test(src('court3d.js')),'plus d’anneau lumineux');
 });

@@ -61,7 +61,7 @@ const view=createViewTrack();let pendingArm=[],viewFrames=[];
 const contactD=()=>state?.training?.contact&&room()&&compact()?state.training.contact.D:null;
 // Read-only view for the synthetic browser check (displayed ball per frame, counters). Nothing is sent or stored.
 globalThis.tennisView=()=>{const sn=serverNow();let racket=null;if(sn!==null){const T=sn-(contactD()??0),w=hands.sample(T,{maxGap:STRING_GAP_MS}),q=racketSample(rackets,T,{maxGap:STRING_RACKET_AGE_MS});if(w&&q){const g=racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),0,racketAxes(q.q,side()));racket={head:g.head,normal:g.v};}}
- return {frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
+ return {matchImpacts:renderer?.impacts?.()??0,frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
 // P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
 // nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
 const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;
@@ -215,6 +215,11 @@ function trainChecks(ball){const now=serverNow(),q=rackets.last(),h=human();
  return trainingChecks({room:room(),phone:!!state?.players?.[h],sensorsAgeMs:now!==null&&q?.value?now-q.t:Infinity,centred:racketGrip.grip!==null,body:live(performance.now()),ball});}
 function showChecks(list){const ul=$('trainChecks');ul.replaceChildren(...list.map(c=>{const li=document.createElement('li');li.className=c.ok?'ok':'ko';li.textContent=c.ok?c.label:c.label+' — '+c.action;return li;}));}
 function trainStatus(msg,err=false){text('trainStatus',msg);$('trainStatus').classList.toggle('err',err);}
+// P1.9b (Ludovic : réaliste, pas de dessin animé) — « pok » d'une balle de tennis : bruit bref filtré autour de 1,5 kHz (le cordage)
+// et un corps grave qui tombe de 320 à 140 Hz en 40 ms (la balle), le tout éteint en ~60 ms. Synthétisé, aucun fichier.
+function pock(){try{audio??=new AudioContext();const t=audio.currentTime,sr=audio.sampleRate,n=audio.createBuffer(1,Math.round(sr*.05),sr),d=n.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(sr*.006));
+ const src=audio.createBufferSource(),bp=audio.createBiquadFilter(),g=audio.createGain(),o=audio.createOscillator(),og=audio.createGain();src.buffer=n;bp.type='bandpass';bp.frequency.value=1500;bp.Q.value=1.2;g.gain.value=.5;src.connect(bp).connect(g).connect(audio.destination);
+ o.frequency.setValueAtTime(320,t);o.frequency.exponentialRampToValueAtTime(140,t+.04);og.gain.setValueAtTime(.25,t);og.gain.exponentialRampToValueAtTime(.001,t+.06);o.connect(og).connect(audio.destination);src.start(t);o.start(t);o.stop(t+.07);}catch{}}
 function beep(ok){if(!$('trainSound').checked)return;try{audio??=new AudioContext();const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=ok?880:220;g.gain.value=.08;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+(ok?.15:.3));}catch{}}
 function trainingView(){const s=training.state,name=TRAINING_NAMES[s.kind];
  if(s.phase==='paused')return {cue:'PAUSE — '+s.pause.fail.toUpperCase(),hit:false};
@@ -451,6 +456,8 @@ function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visual
  const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,now:t,ballRadius:radius,exact,
   // P1.8: age of the ball state on the SERVER clock (synchronised), so the match view draws the ball where it is now.
   ballAge:renderState===state&&sn!==null&&Number.isFinite(state?.ballAt)?sn-state.ballAt:null});
+ // P1.9b: the sound of the ball on the strings, at the very frame the contact is drawn.
+ if(renderer?.lastDraw?.()?.ball?.hit==='contact')pock();
  // A1 bounce frame: gap between the DRAWN ball surface and the ground (court metres), read back on the draw data.
  // Counted as drawn only once the renderer really drew the ball (0138-G), otherwise missing.
  if(bounce){const d=renderer?.lastDraw?.();if(d?.ball)view.bounceStats.drawn++;else view.bounceStats.missing++;view.bounceFrames=[...(view.bounceFrames??[]),{T:bounce.T,seq:bounce.ev.seq,end:!!bounce.ev.end,gap:d?.ball?Math.round((d.ball.p[1]-d.ball.radius)*1e6)/1e6:null,wall:Date.now()}].slice(-20);}
