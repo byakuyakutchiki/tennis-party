@@ -87,8 +87,10 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
   let relevant=false;
   for(let tt=Math.ceil(lo);tt<=hi&&!relevant;tt+=1){const r=racketAt(tt,{arm,racket,anchor,side,now,params:p});if(r.missing){relevant=true;break;}geos.push(r.geo);}
   if(!relevant){
-   // Grid of 1 ms on both the path and the bed times: the continuous minimum is within (v_ball + v_head) × 1 ms of it.
-   let vh=0;for(let k=1;k<geos.length;k++)vh=Math.max(vh,Math.hypot(...sub(geos[k].head,geos[k-1].head))*1000);
+   // Grid of 1 ms on both the path and the bed times: the continuous minimum is within (v_ball + v_bed) × 1 ms of it, where
+   // v_bed bounds the speed of EVERY point of the bed and its margin, rotation included (0126-G): head + rim × axis turn rate.
+   let vh=0;for(let k=1;k<geos.length;k++){const g0=geos[k-1],g1=geos[k],n=w=>Math.hypot(...sub(g1[w],g0[w]));
+    vh=Math.max(vh,(n('head')+(STRING_A+p.margin)*n('u')+(STRING_B+p.margin)*n('axis'))*1000);}
    const vb=Math.hypot(a.vx,a.vy,a.vz)/40+GRAVITY/40*(b.t-a.t)/1000,tol=(vb+vh)/1000+1e-4,reach=STRING_B+p.margin+radius+tol;
    for(const geo of geos){for(const q of path){const d=sub(q,geo.head);if(Math.hypot(...d)>reach)continue;const l=local(q,geo);
     if(Math.hypot(Math.max(0,ellipseGap(l.x,l.y)-p.margin),l.n)-radius<=tol){relevant=true;break;}}if(relevant)break;}
