@@ -38,6 +38,7 @@ test('0124-G: only a RELEVANT ball hole counts — over the same capped tick, a 
  // The closest approach falls inside the hole: the reported distance is the OBSERVED minimum, never below the true one.
  assert.ok(m.minDistance>=1-.116-R-.001,'observed min distance '+m.minDistance);
 });
-test('0124-G: a ball hole where the racket is not observed either cannot be cleared → « unobservable », even 1 m beside', ()=>{
- const c=scene({dx:1,capped:[1033],noRacket:[980,1060]});assert.equal(c.status,'unobservable',JSON.stringify(c));
+// A racket hole cannot be confined to the ball hole (samples every 40 ms are bridged up to racketLink 100 ms): control only.
+test('0124-G control: ball hole + racket not observed around it → « unobservable », even 1 m beside', ()=>{
+ const c=scene({dx:1,capped:[1033],noRacket:[950,1100]});assert.equal(c.status,'unobservable',JSON.stringify(c));
 });
