@@ -63,8 +63,10 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   if(!contactOn())return;const h=1-g.aiSlot,side=h===0?1:-1,{D,margin}=g.training.contact,radius=g.training.contact.radius??BALL_SIZES.visible;
   for(const c of [...contact.candidates]){
    const args={arm:contact.arm,racket:contact.racket,anchor:contact.anchor,ball:contact.ball,epoch:c.epoch,side,radius,cand:c,params:{margin}};
-   // Pass over (new epoch) before a decision: closed with what was observed; a contact found that late is never applied.
-   if(c.epoch!==contact.epoch){const r=resolveContact({...args,now:Infinity});contactDecide(c,r.status==='contact'?'late':r.status==='pending'?'miss':r.status,now,{t:r.t,reasons:r.reasons});continue;}
+   // Pass over (new epoch) before a decision: the ball path of the candidate is complete, but the camera frames and phone
+   // samples of its window may still be on their way — wait for them like any candidate (the resolver closes the window
+   // itself after `wait`), then judge; a contact found that late is never applied.
+   if(c.epoch!==contact.epoch){const r=resolveContact({...args,now});if(r.status==='pending')continue;contactDecide(c,r.status==='contact'?'late':r.status,now,{t:r.t,reasons:r.reasons,...(Number.isFinite(r.minDistance)?{minDistance:Math.round(r.minDistance*1000)/1000}:{})});continue;}
    const r=resolveContact({...args,now});
    if(r.status==='pending')continue;
    if(r.status!=='contact'){contactDecide(c,r.status,now,{t:r.t,reasons:r.reasons,...(Number.isFinite(r.minDistance)?{minDistance:Math.round(r.minDistance*1000)/1000}:{})});continue;}
