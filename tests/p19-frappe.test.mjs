@@ -7,14 +7,14 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {newGame,reset,setPlacement,bodyPosition,swingResult} from '../engine.mjs';
+import {newGame,reset,setPlacement,bodyPosition,swingResult,tick,snapshot,HOLD_MS,HOLD_BOUNCED_MS} from '../engine.mjs';
 import {roomLine,heldBall,launchRoom,roomBase,HEIGHT_MAX} from '../public/room-rules.js';
 import {strikeWindow,DEPTH_REACH,LATERAL_REACH,ROOM_EARLY_REACH} from '../public/strike-window.js';
 import {createCourtRenderer} from '../public/court3d.js';
 import {idlePose,racketGeometry} from '../public/athlete3d.js';
 
 function game(i){const g=newGame();g.mode='solo';g.players=['A','B'];g.aiSlot=1-i;setPlacement(g,'room');reset(g);bodyPosition(g,0,2000,{depth:1});g.phase='playing';return g;}
-function judge(i,{depth=0,lateral=0,z=50}){const g=game(i),dir=i===0?1:-1;g.ball={...heldBall(g,i),x:roomLine(g,i)+dir*depth,y:g.paddles[i]+lateral,z,vx:-dir*440,vy:0,vz:0,hitter:1-i};
+function judge(i,{depth=0,lateral=0,z=50,bounces=0}){const g=game(i),dir=i===0?1:-1;g.ball={...heldBall(g,i),x:roomLine(g,i)+dir*depth,y:g.paddles[i]+lateral,z,vx:-dir*440,vy:0,vz:0,bounces,hitter:1-i};
  const w=strikeWindow(g,i),r=swingResult(g,i,2000);assert.equal(r.hit,w.status==='in_window','repère et juge identiques');return r.reason;}
 
 test('P1.9 fenêtre en pièce : un peu tôt et au ras du sol acceptés, trop tôt / tard / côté / haut toujours refusés (J1 et J2)',()=>{
@@ -22,7 +22,9 @@ test('P1.9 fenêtre en pièce : un peu tôt et au ras du sol acceptés, trop tô
  for(const i of [0,1]){
   assert.equal(judge(i,{depth:DEPTH_REACH+30}),'return','un peu tôt (~75 cm avant l’ancienne limite)');
   assert.equal(judge(i,{depth:ROOM_EARLY_REACH}),'return');
-  assert.equal(judge(i,{depth:ROOM_EARLY_REACH+1}),'too_far','trop tôt');
+  // P1.9c : juste avant la fenêtre, la frappe est gardée prête ; bien trop tôt, elle reste refusée.
+  assert.equal(judge(i,{depth:ROOM_EARLY_REACH+1}),'held','un poil tôt : gardée prête');
+  assert.equal(judge(i,{depth:ROOM_EARLY_REACH+Math.ceil(440*(HOLD_MS+60)/1000)}),'too_far','trop tôt, sans rebond');
   assert.equal(judge(i,{depth:-DEPTH_REACH-1}),'too_far','trop tard, inchangé');
   assert.equal(judge(i,{lateral:LATERAL_REACH+1}),'out_of_reach','côté, inchangé');
   assert.equal(judge(i,{z:2}),'return','au ras du sol');
@@ -76,6 +78,26 @@ test('P1.9b impact réaliste : un impact compté par frappe acceptée ; « pok �
  const src=p=>readFileSync(new URL('../public/'+p,import.meta.url),'utf8'),pl=src('play.js');
  assert.ok(pl.includes("if(renderer?.lastDraw?.()?.ball?.hit==='contact')pock();"),'pok à l’image du contact');
  assert.ok(pl.includes('function pock(){try{audio??=new AudioContext();'),'pok synthétisé');
- assert.ok(src('controller.js').includes("if(d.reason==='return'||d.reason==='serve')navigator.vibrate?.(30);"),'vibration courte sur frappe acceptée');
+ assert.ok(src('controller.js').includes("if(d.reason==='return'||d.reason==='serve'||d.reason==='held')navigator.vibrate?.(30);"),'vibration courte sur frappe acceptée ou gardée prête');
  assert.ok(!/BURST_MS|#f4ffd0/.test(src('court3d.js')),'plus d’anneau lumineux');
+});
+
+// P1.9c — « je veux envoyer le coup juste après le rebond » : la frappe gardée part quand la balle arrive, sur le vrai moteur.
+function rally(i,{eta,bounces=0,lateral=0}){const g=game(i),dir=i===0?1:-1,vx=-dir*440;
+ g.ball={...heldBall(g,i),x:roomLine(g,i)+dir*(ROOM_EARLY_REACH+440*eta/1000),y:g.paddles[i]+lateral,z:50,vx,vy:0,vz:150,bounces,hitter:1-i};// montante, comme après un rebond
+ const r=swingResult(g,i,2000);let now=2000,hitAt=null;
+ for(let k=0;k<60&&hitAt===null&&g.phase==='playing';k++){now+=33;g.body.at=now-5;g.paddles[i]=g.ball.y-lateral;tick(g,.033,now);if(g.strokes[i]?.kind==='return')hitAt=now;}
+ return {g,r,hitAt,i,dir};}
+test('P1.9c frappe gardée : juste après le rebond (jusqu’à 0,9 s avant) ou un peu tôt (0,45 s), elle part quand la balle arrive ; J1 et J2',()=>{
+ assert.equal(HOLD_MS,450);assert.equal(HOLD_BOUNCED_MS,900);
+ for(const i of [0,1])for(const [eta,bounces] of [[300,0],[800,1],[60,1]]){const {g,r,hitAt,dir}=rally(i,{eta,bounces});
+  assert.equal(r.reason,'held',eta+' ms, rebonds '+bounces);assert.ok(hitAt!==null,'la frappe gardée est partie');
+  assert.ok(Math.sign(g.ball.vx)===dir,'balle renvoyée vers l’adversaire');assert.equal(g.held[i],null);assert.equal(g.inputs[i].reason,'return');}
+ for(const i of [0,1]){const {r}=rally(i,{eta:600,bounces:0});assert.equal(r.reason,'too_far','0,6 s sans rebond : trop tôt');}
+});
+test('P1.9c frappe gardée : une balle hors de portée reste manquée ; rien ne fuit dans l’état publié ; une nouvelle partie oublie la frappe',()=>{
+ for(const i of [0,1]){const {g,r,hitAt}=rally(i,{eta:300,bounces:1,lateral:LATERAL_REACH+30});
+  assert.equal(r.reason,'held');assert.equal(hitAt,null,'pas de frappe hors de portée');assert.equal(g.held[i],null);assert.equal(g.inputs[i].reason,'too_far');}
+ const g=game(0);g.ball={...heldBall(g,0),x:roomLine(g,0)+ROOM_EARLY_REACH+60,y:g.paddles[0],z:50,vx:-440,vy:0,vz:0,bounces:1,hitter:1};
+ assert.equal(swingResult(g,0,2000).reason,'held');assert.ok(!('held' in snapshot(g)),'non publié');reset(g);assert.deepEqual(g.held,[null,null]);
 });

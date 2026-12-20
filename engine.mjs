@@ -2,7 +2,11 @@ import {DEPTH_REACH,LATERAL_REACH,playerLine,strikeWindow} from './public/strike
 import {initRoom,placeRoom,roomFresh,launchRoom,tickRoom} from './public/room-rules.js';
 export const W=960,H=540;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
-export const newGame=()=>({placement:'tilt',body:null,strokes:[null,null],strokeSeq:0,players:[null,null],mode:'multi',aiSlot:null,score:[0,0],ball:{x:W/2,y:H/2,vx:0,vy:0},paddles:[H/2,H/2],targets:[null,null],poses:[null,null],inputs:[null,null],inputSeq:0,phase:'waiting',winner:null,serve:0,lastHit:[-1e9,-1e9]});
+// P1.9c (Ludovic, 21/12 : « je veux envoyer le coup juste après le rebond ») — en pièce, une frappe un peu tôt sur une balle qui
+// arrive est GARDÉE PRÊTE et part quand la balle entre dans la fenêtre : jusqu'à HOLD_BOUNCED_MS si la balle a déjà rebondi,
+// HOLD_MS sinon. Une balle qui passe hors de portée (côté, hauteur) ou dépasse le joueur reste manquée.
+export const HOLD_MS=450,HOLD_BOUNCED_MS=900;
+export const newGame=()=>({placement:'tilt',body:null,held:[null,null],strokes:[null,null],strokeSeq:0,players:[null,null],mode:'multi',aiSlot:null,score:[0,0],ball:{x:W/2,y:H/2,vx:0,vy:0},paddles:[H/2,H/2],targets:[null,null],poses:[null,null],inputs:[null,null],inputSeq:0,phase:'waiting',winner:null,serve:0,lastHit:[-1e9,-1e9]});
 export function reset(g){const {players,mode,aiSlot,placement}=g;Object.assign(g,newGame(),{players,mode,aiSlot,placement});delete g.training;if(placement==='room')initRoom(g);else delete g.depths;g.phase=players.every(Boolean)?'ready':'waiting';if(mode==='solo'&&aiSlot!==null)g.serve=1-aiSlot;}
 export function record(g,i,kind,reason){g.inputs[i]={seq:++g.inputSeq,kind,reason};}
 export function pose(g,i,position,angle=0,source='touch'){
@@ -33,6 +37,7 @@ export function swingResult(g,i,now,aim=0,power=.5){
  if(g.placement==='room'){
   if(g.phase==='ready'){g.lastHit[i]=now;launchRoom(g,i,aim,power,'serve');acceptedStroke(g,i,now,'serve');return {hit:true,reason:'serve'};}
   const w=strikeWindow(g,i);if(!w?.active)return reject('other_turn');
+  if(!w.inDepth&&w.status==='early'){const lim=(b.bounces??0)>=1?HOLD_BOUNCED_MS:HOLD_MS;if(w.etaMs!==null&&w.etaMs<=lim){g.held??=[null,null];g.held[i]={until:now+w.etaMs+400,aim,power};g.lastHit[i]=now;return {hit:false,reason:'held'};}}
   if(!w.inDepth)return reject('too_far');if(!w.inLateral)return reject('out_of_reach');if(!w.inHeight)return reject('height');
   g.lastHit[i]=now;launchRoom(g,i,aim,power,'return');acceptedStroke(g,i,now,'return');return {hit:true,reason:'return'};
  }
@@ -44,8 +49,12 @@ export function swingResult(g,i,now,aim=0,power=.5){
  acceptedStroke(g,i,now,'return');return {hit:true,reason:'return'};
 }
 export function swing(g,i,now,aim=0,power=.5){return swingResult(g,i,now,aim,power).hit;}
+// P1.9c: a held stroke leaves as soon as the ball is in the window (same rule as a live swing), or is dropped as missed.
+function releaseHeld(g,now){for(const i of [0,1]){const h=g.held?.[i];if(!h)continue;const w=g.phase==='playing'?strikeWindow(g,i):null;
+  if(!w?.active||w.status==='late'||now>h.until){g.held[i]=null;record(g,i,'swing','too_far');continue;}
+  if(w.inDepth&&w.inLateral&&w.inHeight){g.held[i]=null;g.lastHit[i]=now;launchRoom(g,i,h.aim,h.power,'return');acceptedStroke(g,i,now,'return');record(g,i,'swing','return');}}}
 export function tick(g,dt,now=performance.now(),t0){
- if(g.placement==='room')return tickRoom(g,dt,now,swing,t0);
+ if(g.placement==='room'){const r=tickRoom(g,dt,now,swing,t0);releaseHeld(g,now);return r;}
  for(let i=0;i<2;i++){if(!g.players[i])continue;let target=g.targets[i];if(i!==g.aiSlot&&g.placement!=='tilt'){const fresh=g.placement==='camera'&&g.body&&now-g.body.at>=0&&now-g.body.at<350;target=fresh?lateralTarget(i,g.body.position):intercept(g,i);if(g.placement==='camera'&&!fresh&&g.body)g.body=null;}else if(target===null&&g.phase==='playing')target=clamp(g.ball.y,55,H-55);if(target!==null){const delta=target-g.paddles[i];g.paddles[i]+=Math.sign(delta)*Math.min(Math.abs(delta),dt*(i!==g.aiSlot&&g.placement!=='tilt'?750:g.targets[i]===null?490:1100));}}
  if(g.aiSlot!==null&&g.phase==='ready'&&g.serve===g.aiSlot){swing(g,g.aiSlot,now,0,.4);}
  if(g.phase!=='playing')return;const b=g.ball;
@@ -54,4 +63,4 @@ export function tick(g,dt,now=performance.now(),t0){
  if(b.y<25){b.y=25;b.vy=Math.abs(b.vy);}if(b.y>H-25){b.y=H-25;b.vy=-Math.abs(b.vy);}
  if(b.x<0||b.x>W){const i=b.x<0?1:0;g.score[i]++;g.serve=1-g.serve;g.ball={x:W/2,y:H/2,vx:0,vy:0};if(g.score[i]>=7&&g.score[i]-g.score[1-i]>=2){g.phase='finished';g.winner=i;}else g.phase='ready';}
 }
-export function snapshot(g){const {lastHit,targets,body,...safe}=g;return {...safe,bodyTracking:!!body,bodyCue:body?{hand:body.hand,arm:body.arm}:null};}
+export function snapshot(g){const {lastHit,targets,body,held,...safe}=g;return {...safe,bodyTracking:!!body,bodyCue:body?{hand:body.hand,arm:body.arm}:null};}
