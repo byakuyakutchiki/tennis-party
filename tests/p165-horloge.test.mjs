@@ -69,7 +69,7 @@ async function play(env,{ticks,cam=20,phone=10,dropArm=null,dropPhone=null,speed
  let run=ev;if(backlog){const [S,E]=backlog,inside=e=>e.at>=S&&e.at<E;run=[...ev.filter(e=>e.at<S),{at:E,o:0,run:()=>app.tick()},...ev.filter(e=>inside(e)&&e.o!==0).map(e=>({...e,at:E})),...ev.filter(e=>e.at>=E)];}
  for(const e of run){probe?.(e.at,app,e);clock.t=e.at;await e.run();}
  const decs=app.contact.decisions;
- return {decs,dec:decs.at(-1),event:app.g.contactEvent??null,ball:{...app.g.ball},phase:app.g.phase,body:app.g.body,track:app.contact.ball,anchor:app.contact.anchor,geo:{bx,bz,Zp,x0},responses,sent,admitted:{arm:app.contact.arm.filter(a=>a.t>=TB).length,phone:app.contact.racket.length}};
+ return {D:env.D,decs,dec:decs.at(-1),event:app.g.contactEvent??null,ball:{...app.g.ball},phase:app.g.phase,body:app.g.body,track:app.contact.ball,anchor:app.contact.anchor,geo:{bx,bz,Zp,x0},responses,sent,admitted:{arm:app.contact.arm.filter(a=>a.t>=TB).length,phone:app.contact.racket.length}};
 }
 const show=r=>JSON.stringify({decs:r.decs,event:r.event&&{t:r.event.t,seq:r.event.seq},tc:TC,bad:r.responses?.filter(x=>x.status!==200)});
 // Every request answered 200 and every stimulus sent was admitted into the history (not only sent).
@@ -158,6 +158,29 @@ test('Server backlog 150 ms over t_c ([t_c − 60, t_c + 90[): one tick then the
 });
 test('Server backlog 250 ms over t_c ([t_c − 60, t_c + 190[): the single tick after it is capped (269 ms > 200) → ball hole over t_c → « unobservable », never a late impact', async t=>{
  cappedOracle(await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:[TC-60,TC+190]}));
+});
+// 0128-G §1 — POSITIVE control: a small real backlog the game must survive. Calendar chosen by hand, before execution:
+// ticks every 33 ms from TB (…, TB+165, [TB+198, TB+231 swallowed], TB+262, TB+264, …); server blocked over [TB+168, TB+262[.
+// Tick gap 165 → 262 = 97 ms ≤ anchorLink 100, not capped (< 200). Phone samples sensed at TB+160, +200, +240 arrive at
+// +170, +210, +250 (phone +10 ms): all three are queued and handled at the SAME server instant TB+262, after its tick.
+// Camera frames queued likewise (no limiter). Decision at TB+262 = t_c + 50.7 ≤ t_c + D − δ = t_c + 125.
+const SMALL=[TB+168,TB+262];
+test('Server backlog 97 ms over t_c (positive control): three phone samples handled in one burst, all admitted → one analytic contact, applied in budget', async t=>{
+ const queued=[];for(let sensed=TB-200;sensed<=END;sensed+=40)if(sensed+10>=SMALL[0]&&sensed+10<SMALL[1])queued.push(sensed);
+ assert.deepEqual(queued.map(x=>x-TB),[160,200,240],'three samples in the burst');
+ const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:SMALL});
+ assert.ok(!r.track.some(b=>b.capped),'no capped tick');
+ const a=r.anchor.filter(x=>x.t<=TC).at(-1),b=r.anchor.find(x=>x.t>TC);assert.ok(b.t-a.t<=100,'anchor gap over t_c '+(b.t-a.t));close(b.t-a.t,97,1e-6,'tick gap');
+ contactOracle(r);// includes delivered(r): every pose answered 200 and admitted into the history (the 3 of the burst included)
+ assert.ok(r.dec.tDec>=SMALL[1]&&r.dec.tDec<=TC+r.D-25,'t_dec '+(r.dec.tDec-TC)+' after t_c');
+});
+// Gain over the old limiter (EMULATED, declared: the old code is not run): it kept only the first of a same-instant burst
+// (25 ms between two arrivals), so the samples sensed at TB+200 and TB+240 were refused (429). Without them the racket
+// samples around t_c are 120 ms apart (> racketLink 100): the same scene could not be measured.
+test('Server backlog 97 ms, old limiter emulated (the two later samples of the burst refused) → « unobservable » (orientation), no event: the bucket is what makes the positive control measurable', async t=>{
+ const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],backlog:SMALL,dropPhone:[TB+190,TB+250]});
+ assert.equal(r.sent.phone,r.admitted.phone);assert.equal(r.decs.length,1,show(r));assert.equal(r.dec.status,'unobservable',show(r));
+ assert.ok(r.dec.reasons.some(x=>/orientation/.test(x)),show(r));assert.equal(r.event,null,show(r));
 });
 
 // ---------- 3. Losses and late deliveries (0123-G point 2).
