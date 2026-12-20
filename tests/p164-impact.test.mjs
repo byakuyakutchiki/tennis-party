@@ -114,3 +114,11 @@ test('Load (0115-G point 2, found by the flaky route test): a tick capped at 50 
  close(ballAt(1100,{ball,epoch:1}).x,585-300*.020,1e-9,'after it, ballistic again from the capped tick');
  assert.equal(ballAt(1100,{ball,epoch:2}),null,'never across an epoch');
 });
+
+test('Found while producing the proof artifact: the player anchor of the NEXT tick is « on its way » too — pending, never unobservable', ()=>{
+ // Anchor (server ticks) recorded up to 1020 only; contact at 1023.81 needs the anchor at t_c + 5 ms → wait for the next tick.
+ // Ticks at 975, 1000 and 1025: t_c = 1023.81 is bracketed, t_c + 5 = 1028.81 is not (the 1050 tick has not happened yet).
+ const s=scene();s.anchor=[{t:975,a:A},{t:1000,a:A},{t:1025,a:A}];
+ assert.equal(run(s,{now:1100}).status,'pending','next tick not recorded yet');
+ s.anchor.push({t:1050,a:A});const c=run(s,{now:1100});assert.equal(c.status,'contact');close(c.t,1023.8095,.05);
+});

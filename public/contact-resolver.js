@@ -61,10 +61,10 @@ export const deliverable=(tc,tDec,D,delta=CONTACT_DEFAULTS.delta)=>fin(tc)&&fin(
 export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,from=-Infinity,now,params={}}){
  const p={...CONTACT_DEFAULTS,...params},out={status:'pending',reasons:[]};
  if(!fin(cand?.detect)){Object.assign(out,{status:'unobservable'});out.reasons.push('heure du geste inconnue (horloge du téléphone)');return out;}
- // Horizon: newest camera frame AND phone sample already received. Beyond it the data are on their way, not missing
+ // Horizon: newest camera frame, phone sample AND server tick (player anchor) already there. Beyond it the data are on their way, not missing
  // (a frame captured but not yet arrived is never a « hole »); after the window + `wait`, what is missing is missing.
  const seen=list=>{let m=-Infinity;for(const s of list)if(!fin(now)||!fin(s.received)||s.received<=now)m=Math.max(m,s.t);return m;};
- const t0=Math.max(from,cand.detect-p.before),tEnd=cand.detect+p.after,closed=now>=tEnd+p.wait,horizon=Math.min(seen(arm),seen(racket)),last=Math.min(tEnd,now,closed?Infinity:horizon);
+ const t0=Math.max(from,cand.detect-p.before),tEnd=cand.detect+p.after,closed=now>=tEnd+p.wait,horizon=Math.min(seen(arm),seen(racket),seen(anchor)),last=Math.min(tEnd,now,closed?Infinity:horizon);
  // gaps: steps where the ball exists but the racket is not observed — a miss is never claimed across them.
  let prev=null,best=null,missing=null,racketMissing=null,gaps=0;
  // Signed distance (m) between the ball surface and the string bed (with the margin, 0 in strict mode) at any instant,
