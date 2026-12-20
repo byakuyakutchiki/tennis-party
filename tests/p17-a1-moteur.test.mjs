@@ -86,9 +86,9 @@ test('A1 R3: second bounce → one end event, the point is over once, nothing mo
  assert.equal(g.phase,'ready');assert.equal(g.training.last,0);const e=g.bounceEvents??[];assert.equal(e.length,1);assert.equal(e[0].end,true);
  assert.deepEqual(g.ball,{x:480,y:270,z:0,vx:0,vy:0,vz:0,bounces:0,hitter:null},'ball reset by the point only');
 });
-test('A1 R3: events numbered, at most 4 kept, dated from the START of the simulated step (t0), never from `now`', ()=>{
+test('A1 R3: events numbered, dated from the START of the simulated step (t0), never from `now`', ()=>{
  const g=game(.05,{x:700,y:270,z:10,vx:100,vy:0,vz:-60,bounces:0,hitter:0});
- g.body.at=99_990;tickRoom(g,.033,99_999,()=>false,T0);// now far from the simulated step: the event must not use it
+ g.body.at=99_990;tickRoom(g,.2,99_999,()=>false,T0);// now far from the simulated step: the event must not use it
  const o=X.bounceR({x:700,y:270,z:10,vx:100,vy:0,vz:-60},.05*X.U);close(g.bounceEvents[0].t,T0+o.t*1000,1e-6);assert.equal(g.bounceEvents[0].seq,1);
 });
 test('A1 control: without the option the engine is unchanged — no event, centre at z = 0 at the end of a sub-step', ()=>{

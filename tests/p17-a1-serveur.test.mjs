@@ -44,17 +44,21 @@ for(const name of ['33 ms','47 ms','irrégulier 30–70 ms'])test('A1 R4 ('+name
  assert.ok(app.contact.ball.some(b=>b.epoch===ev.epoch&&b.t>ev.t&&!b.bounce),'ticks after the bounce stay in the same epoch');
 });
 test('A1 R4: a bounce inside a capped interval (one 250 ms stall over it) is published marked « capped » — never shown as exact, a hole for the judge', async t=>{
- // Bounce of the return at the coach: about 1.6–1.9 s after t_c; the stall covers [TC + 1500, TC + 2100[.
- const {app}=await rally(t,CALENDARS['33 ms'],{stall:[TC+1500,TC+1750]});
+ // Bounce of the return at the coach: 1.913 s after t_c in this calendar (first run, declared); the stall covers it.
+ const {app}=await rally(t,CALENDARS['33 ms'],{stall:[TC+1800,TC+2050]});
  const ev=(app.g.bounceEvents??[]).find(e=>!e.end);assert.ok(ev,'no event');
- if(ev.t>TC+1500&&ev.t<TC+1750){assert.equal(ev.capped,true);assert.equal(app.contact.ball.find(b=>b.bounce&&b.t===ev.t)?.capped,true);}
+ if(ev.t>TC+1800&&ev.t<TC+2050){assert.equal(ev.capped,true);assert.equal(app.contact.ball.find(b=>b.bounce&&b.t===ev.t)?.capped,true);}
  else assert.fail('the stall does not cover the bounce at '+(ev.t-TC)+' ms after t_c: move the stall (scenario)');
 });
 test('A1 R4: the replay after an accepted contact dates its steps from t_c (t0 = tt) and keeps the REAL now for the body freshness', ()=>{
  const src=nl(readFileSync(new URL('../server.mjs',import.meta.url),'utf8'));
  assert.match(src,/tick\(g,dt,nowMs\(\),tt\)/,'replay: tick(g, dt, nowMs(), tt)');assert.match(src,/tick\(g,simDt,now,last\)/,'tick: t0 = last');
 });
-test('A1 R4: the end of the point (second bounce at the coach) is published once, end = true, before the ball is reset', async t=>{
- const {app}=await rally(t,CALENDARS['33 ms']);const ends=(app.g.bounceEvents??[]).filter(e=>e.end);
- assert.equal(ends.length,1,JSON.stringify(app.g.bounceEvents));assert.equal(app.g.phase,'ready');
+// Oracle corrected after the first run (declared): this return leaves the volume (x > 1260) before its second bounce, so
+// the point ends « out » and NO end event may be invented; the end event itself is tested on the engine (p17-a1-moteur).
+test('A1 R4: the end of the rally follows the oracle — a second bounce before x = 1260 gives ONE end event, otherwise « out » and none', async t=>{
+ const {app,start}=await rally(t,CALENDARS['33 ms']),R=BALL_SIZES.visible*X.U,o=X.bounceR(start,R),t2=X.groundTimeR(o.after,R),x2=o.after.x+o.after.vx*t2;
+ const ends=(app.g.bounceEvents??[]).filter(e=>e.end);assert.equal(app.g.phase,'ready','the rally is over');
+ assert.equal(ends.length,x2<=1260?1:0,'second bounce at x = '+x2.toFixed(1)+' : '+JSON.stringify(app.g.bounceEvents));
+ assert.equal(app.g.training.last,0,'won by the player (out after a bounce, or second bounce)');
 });

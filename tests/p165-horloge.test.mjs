@@ -104,7 +104,9 @@ test('Clock: the trial preflight (createTrials) uses the same clock as the uploa
 test('Clock: static check — no performance.now() in server.mjs outside the default clock, every tick() call is dated, trials get the clock', ()=>{
  const src=readFileSync(new URL('../server.mjs',import.meta.url),'utf8');
  assert.equal((src.match(/performance\.now\(\)/g)??[]).length,1,'exactly one performance.now(): the default clock');
- for(const m of src.matchAll(/\btick\(g,([^)]*)\)/g))assert.equal(m[1].split(',').length,2,'tick(g,'+m[1]+') without its instant');
+ // A1 (0136-G §1, declared, strengthened): every call carries the real instant (body freshness) AND the simulated start t0.
+ // The arguments may contain one level of parentheses (nowMs()): the former pattern stopped at the first « ) ».
+ for(const m of src.matchAll(/\btick\(g,((?:[^()]|\([^()]*\))*)\)/g))assert.equal(m[1].split(',').length,3,'tick(g,'+m[1]+') without its instant and its simulated start');
  assert.match(src,/createTrials\(\{[^}]*clock/,'createTrials receives the clock');
 });
 

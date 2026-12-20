@@ -48,7 +48,8 @@ function point(g,winner){
  g.score[winner]++;g.serve=1-g.serve;g.ball={x:480,y:270,z:0,vx:0,vy:0,vz:0,bounces:0,hitter:null};
  if(g.score[winner]>=7&&g.score[winner]-g.score[1-winner]>=2){g.phase='finished';g.winner=winner;}else g.phase='ready';
 }
-export function tickRoom(g,dt,now,swing){
+// now: real time (body freshness only); t0: start of the simulated step on the server clock (ms), for dating events.
+export function tickRoom(g,dt,now,swing,t0=now-dt*1000){
  if(!roomFresh(g,now)){g.body=null;return;}
  const ai=g.aiSlot,b=g.ball;
  // In training the coach neither serves on his own nor returns: the player decides when a ball comes.
@@ -63,8 +64,19 @@ export function tickRoom(g,dt,now,swing){
   }
  }
  // The flight is integrated by ball-physics (it moves g.ball); the rules only decide who wins each event.
- advance(dt,g,FLIGHT_RULES);
+ // A1: « Contact tamis » training — the ball SURFACE (the training's one physical radius) meets the ground.
+ const R=g.training?.contact?.radius;
+ if(Number.isFinite(R)){surfaceT0=t0;advance(dt,g,SURFACE_RULES,R*UNITS_PER_M);}else advance(dt,g,FLIGHT_RULES);
 }
+// A1: each ground contact of the surface flight is published in SIMULATION time (start of the step + its offset), numbered,
+// the last 4 kept in g.bounceEvents (the server adds the path epoch); end = the point is over there (second bounce, fault).
+let surfaceT0=0;
+const publishBounce=(g,q,tau,before,end)=>{g.bounceSeq=(g.bounceSeq??0)+1;
+ g.bounceEvents=[...(g.bounceEvents??[]),{seq:g.bounceSeq,t:surfaceT0+tau*1000,x:q.x,y:q.y,z:q.z,vBefore:before,vAfter:end?null:{vx:q.vx,vy:q.vy,vz:q.vz},end,bounces:q.bounces,hitter:q.hitter}].slice(-4);};
+const SURFACE_RULES={live:g=>g.phase==='playing',on(kind,q,g,tau){
+ const before={vx:q.vx,vy:q.vy,vz:q.vz},r=FLIGHT_RULES.on(kind,q,g);
+ if(kind==='ground'&&r!=='bounce')publishBounce(g,q,tau,before,true);return r;
+},after(q,g,tau,before){publishBounce(g,q,tau,before,false);}};
 const FLIGHT_RULES={live:g=>g.phase==='playing',on(kind,q,g){
  if(kind==='net'){point(g,1-q.hitter);return;}
  if(kind==='out'){point(g,q.bounces>0?q.hitter:1-q.hitter);return;}

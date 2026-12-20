@@ -188,7 +188,8 @@ test('ROUTES TP-C05: the contact option is refused without ball, for the serve e
  assert.equal((await s.post('/api/practice',{admin:s.admin,action:'start',kind:'forehand',ball:false,contact:{D:100}})).status,400,'no ball');
  assert.equal((await s.post('/api/practice',{admin:s.admin,action:'start',kind:'serve',ball:true,contact:{D:100}})).status,400,'serve exercise');
  assert.equal((await s.post('/api/practice',{admin:s.admin,action:'start',kind:'backhand',ball:true,contact:{D:100,margin:.03}})).status,200);
- assert.deepEqual(s.app.g.training.contact,{D:100,margin:.03});
+ // A1 (0135-C §2.1, declared): the training always fixes one physical radius — 5 cm when the page sends no size.
+ assert.deepEqual(s.app.g.training.contact,{D:100,margin:.03,radius:.05});
 });
 
 test('TEMPS RÉEL ROUTES TP-C03: same ball, same G1, bed still or receding → the ball meets it but is NOT returned (gesture)',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (tests/p165-horloge, « TP-C03 migrated »)'}, async t=>{

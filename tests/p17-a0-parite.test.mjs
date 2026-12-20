@@ -170,13 +170,18 @@ function recorder(){const log=[];const gl=new Proxy({}, {get(o,k){if(k==='getSha
 test('A0 render parity: same states, same clock → same lastDraw and the same GL calls (extrapolation 0–45 ms clamp, z/vz fallbacks, ready/playing, tracking/exact)', ()=>{
  globalThis.devicePixelRatio=1;try{
   const A1=recorder(),B1=recorder(),cN=courtNow({getContext:()=>A1.gl,clientWidth:960,clientHeight:540}),cR=courtRef({getContext:()=>B1.gl,clientWidth:960,clientHeight:540});
-  const r=prng(SEED+3);let draws=0,extrapolated=0;
+  const r=prng(SEED+3);let draws=0,extrapolated=0,floored=0;
   for(let k=0;k<400;k++){const g=game(now,{x:U(r,0,960),y:U(r,0,540),z:k%7===0?undefined:U(r,0,140),vx:U(r,-600,600),vy:U(r,-200,200),vz:k%5===0?undefined:U(r,-300,300),bounces:0,hitter:1},{phase:k%9===0?'ready':'playing'});
    if(k%11===0)g.placement='assist';const o={tracking:k%6!==0,exact:k%8===0,ballRadius:[.0335,.05,.1][k%3]};
    for(const dt of [0,U(r,0,45),45,U(r,45,200),-10]){const at=1000*k+5000+dt;A1.log.length=B1.log.length=0;
-    cN.render(g,{...o,now:at});cR.render(g,{...o,now:at});same(cN.lastDraw(),cR.lastDraw(),'state '+k+' dt '+dt);same(A1.log,B1.log,'GL calls, state '+k+' dt '+dt);draws++;
+    cN.render(g,{...o,now:at});cR.render(g,{...o,now:at});
+    // A1 (0135-C §2.5, amendment declared): the exact « Contact tamis » frame no longer floors the ball at its radius — a
+    // centre under R is drawn where it is (the reference hid it); every other frame stays identical to the bit.
+    if(o.exact&&g.phase==='playing'&&Number.isFinite(g.ball.z)&&g.ball.z<o.ballRadius*40){floored++;
+     assert.equal(cN.lastDraw().ball.p[1],g.ball.z/40);assert.equal(cR.lastDraw().ball.p[1],Math.max(o.ballRadius*40,g.ball.z)/40);same(cN.lastDraw().racket,cR.lastDraw().racket);}
+    else{same(cN.lastDraw(),cR.lastDraw(),'state '+k+' dt '+dt);same(A1.log,B1.log,'GL calls, state '+k+' dt '+dt);}draws++;
     if(dt>0&&o.tracking&&!o.exact&&g.placement==='room'&&g.phase==='playing')extrapolated++;}
    cN.render(g,{...o,now:1000*k+5000});cR.render(g,{...o,now:1000*k+5000});}
-  console.log('[A0 parité rendu] graine '+(SEED+3)+' · images '+draws+' dont extrapolées '+extrapolated);assert.ok(extrapolated>=300,String(extrapolated));
+  console.log('[A0 parité rendu] graine '+(SEED+3)+' · images '+draws+' dont extrapolées '+extrapolated+' · vue exacte sous le rayon (A1) '+floored);assert.ok(extrapolated>=300,String(extrapolated));
  }finally{delete globalThis.devicePixelRatio;}
 });

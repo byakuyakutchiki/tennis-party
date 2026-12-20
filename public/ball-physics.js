@@ -22,7 +22,8 @@ export function flight(a,t){return {x:a.x+a.vx*t,y:a.y+a.vy*t,z:a.z+a.vz*t-GRAVI
 // The RULES decide and never move the ball: rules.on(kind, ball, holder) for 'net' and 'out' ends the tick; for 'ground'
 // the ball bounces only if it returns 'bounce' (z set to 0, restitution), anything else ends the tick. Nothing is
 // integrated once rules.live(holder) is false. `rules` is meant to be built once (no allocation per tick).
-export function advance(dt,holder,rules){
+export function advance(dt,holder,rules,surface=null){
+ if(surface!==null)return advanceSurface(dt,holder,rules,surface);
  const steps=Math.max(1,Math.ceil(dt*SUBSTEP_HZ)),h=dt/steps;
  for(let k=0;k<steps&&rules.live(holder);k++){
   const q=holder.ball,px=q.x,pz=q.z,py=q.y;
@@ -35,6 +36,46 @@ export function advance(dt,holder,rules){
   if(q.z<=0&&q.vz<0){
    if(rules.on('ground',q,holder)!=='bounce')break;
    q.bounces=1;q.z=0;q.vz=-q.vz*BOUNCE_VZ;q.vx*=BOUNCE_VXY;q.vy*=BOUNCE_VXY;
+  }
+ }
+}
+
+// A1 (0135-C amended by 0136-G) — « Contact tamis » training only: the SURFACE of a ball of radius R (u) meets the ground,
+// at the exact instant and point. Same sub-step grid; a sub-step where nothing happens runs the historic operations
+// unchanged (bit for bit). Otherwise the EARLIEST event of the sub-step wins (exact instants: x and y are linear; the
+// ground is the descending root of z(τ) = R on the closed-form flight); equal instants (within 1e-12 s) keep the historic
+// order net → out → ground. The net keeps the A0 test (centre linearly interpolated on the segment really flown, 37 u;
+// no new net geometry before A2). At the ground the rules decide at the exact point; on 'bounce' the ball is set at z = R,
+// restituted ONCE, rules.after(ball, holder, τ, vBefore) is told, and the rest of the sub-step is flown from there.
+// rules.on(kind, ball, holder, τ) and rules.after receive τ, the seconds elapsed since the start of the tick.
+const TIE=1e-12,MAX_EVENTS=8;
+function advanceSurface(dt,holder,rules,R){
+ const steps=Math.max(1,Math.ceil(dt*SUBSTEP_HZ)),h=dt/steps;
+ for(let k=0;k<steps&&rules.live(holder);k++){
+  let rem=h,done=k*h;
+  for(let n=0;n<MAX_EVENTS&&rules.live(holder);n++){
+   const q=holder.ball,s={x:q.x,y:q.y,z:q.z,vx:q.vx,vy:q.vy,vz:q.vz},px=q.x,pz=q.z,py=q.y;
+   q.x+=q.vx*rem;q.y+=q.vy*rem;q.z+=q.vz*rem-GRAVITY*rem*rem*.5;q.vz-=GRAVITY*rem;
+   const ev=[];
+   if((px<NET_X&&q.x>=NET_X)||(px>NET_X&&q.x<=NET_X)){
+    const t=(NET_X-px)/(q.x-px),z=pz+(q.z-pz)*t,y=py+(q.y-py)*t;
+    if(z<=NET_HEIGHT&&y>=0&&y<=ROOM_H)ev.push({kind:'net',tau:t*rem,o:0});
+   }
+   if(q.x<ROOM_X_MIN||q.x>ROOM_X_MAX||q.y<0||q.y>ROOM_H){
+    const c=[];if(q.x<ROOM_X_MIN)c.push((ROOM_X_MIN-s.x)/s.vx);if(q.x>ROOM_X_MAX)c.push((ROOM_X_MAX-s.x)/s.vx);if(q.y<0)c.push(-s.y/s.vy);if(q.y>ROOM_H)c.push((ROOM_H-s.y)/s.vy);
+    ev.push({kind:'out',tau:Math.min(rem,Math.max(0,...c.filter(Number.isFinite))),o:1});
+   }
+   if(s.z<R&&s.vz<=0)ev.push({kind:'ground',tau:0,o:2});
+   else if(q.z<R||q.z===R&&q.vz<0){const r=(s.vz+Math.sqrt(s.vz*s.vz+2*GRAVITY*(s.z-R)))/GRAVITY;ev.push({kind:'ground',tau:Number.isFinite(r)?Math.min(rem,Math.max(0,r)):0,o:2});}
+   if(!ev.length)break;
+   const e=ev.reduce((a,b)=>b.tau<a.tau-TIE||Math.abs(b.tau-a.tau)<=TIE&&b.o<a.o?b:a);
+   if(e.kind!=='ground'){rules.on(e.kind,q,holder,done+e.tau);return;}
+   const f=flight(s,e.tau),before={vx:s.vx,vy:s.vy,vz:f.vz};
+   q.x=f.x;q.y=f.y;q.z=R;q.vx=s.vx;q.vy=s.vy;q.vz=f.vz;
+   if(rules.on('ground',q,holder,done+e.tau)!=='bounce')return;
+   q.bounces=1;q.vz=-q.vz*BOUNCE_VZ;q.vx*=BOUNCE_VXY;q.vy*=BOUNCE_VXY;
+   rules.after?.(q,holder,done+e.tau,before);
+   done+=e.tau;rem-=e.tau;
   }
  }
 }

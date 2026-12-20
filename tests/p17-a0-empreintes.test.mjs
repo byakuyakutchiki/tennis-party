@@ -136,9 +136,13 @@ for(const [name,runOnce] of Object.entries(RUNS))test('A0 fingerprints '+name+':
  console.log('[A0 empreintes] '+name+' : '+[...got.keys()].join(' '));
  assert.equal(got.size,1,'one outcome over the runs');const [h,o]=[...got][0],ref=unbits(ISSUES[name]);
  const cut=(o.track??[]).findIndex(b=>b.bounce||b.end);
- if(cut<0){assert.equal(h,FROZEN[name],'outcome of 61be70f');return;}
+ // A1 adds four fields to the contact event (outgoing velocities and path epoch, 0136-G §3): every field of 61be70f must
+ // be identical to the bit and the added fields exactly these four.
+ const ADDED=['vx','vy','vz','epoch'],old=e=>e&&Object.fromEntries(Object.keys(ref.event??{}).map(k=>[k,e[k]]));
+ if(o.event&&ref.event)assert.deepEqual(Object.keys(o.event).filter(k=>!(k in ref.event)).sort(),[...ADDED].sort(),'added event fields');
+ if(cut<0){if(h===FROZEN[name])return;assert.equal(canon({...o,event:old(o.event)}),canon(ref),'outcome of 61be70f (contact event without the A1 fields)');return;}
  const tb=o.track[cut].t,before=s=>s.filter(b=>b.t<tb);
- assert.equal(canon(o.decs),canon(ref.decs),'decisions');assert.equal(canon(o.event),canon(ref.event),'contact event');
+ assert.equal(canon(o.decs),canon(ref.decs),'decisions');assert.equal(canon(old(o.event)),canon(ref.event),'contact event');
  assert.equal(canon(before(o.track)),canon(before(ref.track)),'ball history before the first bounce ('+(tb-ref.track[0].t).toFixed(1)+' ms)');
  console.log('[A1 empreintes] '+name+' : rebond à '+tb.toFixed(3)+' — décisions, événement et '+before(o.track).length+' échantillons avant lui identiques au bit à 61be70f');
 });

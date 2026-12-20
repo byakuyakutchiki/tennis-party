@@ -40,12 +40,16 @@ export function racketAt(t,{arm,racket,anchor,side,now,params=CONTACT_DEFAULTS})
 }
 // Ball (game units) at t from the tick states of one epoch: exact ballistic from the last tick before t, never across a
 // bounce or a later epoch; up to `extrapolate` ms beyond the last tick if the ball stays above the ground.
-export function ballAt(t,{ball,epoch,now,params=CONTACT_DEFAULTS}){
+// A1 (0136-G): a bounce EVENT of the server (bounce: exact state just after the ground contact) starts a new segment —
+// before it the tick before is read, after it the event itself; never across it. A capped event is a hole on both sides,
+// nothing is read after an end-of-point event, and a bounce without its event stays a hole. `surface` (u): the ball
+// radius — the centre never goes under it (0: the historic ground at the centre).
+export function ballAt(t,{ball,epoch,now,params=CONTACT_DEFAULTS,surface=0}){
  const p={...CONTACT_DEFAULTS,...params};let a=null,b=null;
  for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
  // b.capped: the server simulated less than the wall time before b (dt cap under load): not ballistic in wall time there.
- if(!a)return null;if(b&&(b.bounces!==a.bounces||b.capped))return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
- const f=flight(a,(t-a.t)/1000);if(f.z<0)return null;
+ if(!a||a.end||a.bounce&&a.capped)return null;if(b&&(b.bounces!==a.bounces&&!b.bounce||b.capped))return null;if(!b&&(t-a.t>p.extrapolate||fin(now)&&t>now))return null;
+ const f=flight(a,(t-a.t)/1000);if(f.z<(surface>0?surface-1e-6:0))return null;
  return {...f,bounces:a.bounces};
 }
 const world=b=>courtPoint(b.x,b.y,b.z);
@@ -59,7 +63,7 @@ export const deliverable=(tc,tDec,D,delta=CONTACT_DEFAULTS.delta)=>fin(tc)&&fin(
 //  gesture : the ball met the bed but the head did not move toward it (armed, still, receding) — no return
 //  pending : not decidable yet (samples still to come, candidate window open)
 export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,from=-Infinity,now,params={}}){
- const p={...CONTACT_DEFAULTS,...params},out={status:'pending',reasons:[]};
+ const p={...CONTACT_DEFAULTS,...params},out={status:'pending',reasons:[]},surface=fin(radius)?radius*40:0;
  if(!fin(cand?.detect)){Object.assign(out,{status:'unobservable'});out.reasons.push('heure du geste inconnue (horloge du téléphone)');return out;}
  // Horizon: newest camera frame, phone sample AND server tick (player anchor) already there. Beyond it the data are on their way, not missing
  // (a frame captured but not yet arrived is never a « hole »); after the window + `wait`, what is missing is missing.
@@ -69,7 +73,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  let prev=null,best=null,missing=null,racketMissing=null,gaps=0;
  // Signed distance (m) between the ball surface and the string bed (with the margin, 0 in strict mode) at any instant,
  // recomputed from ballAt/racketAt — null when the ball or the racket is not observed there.
- const state=t=>{const b=ballAt(t,{ball,epoch,now,params:p});if(!b)return null;const r=racketAt(t,{arm,racket,anchor,side,now,params:p});if(r.missing)return null;
+ const state=t=>{const b=ballAt(t,{ball,epoch,now,params:p,surface});if(!b)return null;const r=racketAt(t,{arm,racket,anchor,side,now,params:p});if(r.missing)return null;
   const l=local(world(b),r.geo),gap=ellipseGap(l.x,l.y);return {t,l,gap,d:Math.hypot(Math.max(0,gap-p.margin),l.n)-radius,b,geo:r.geo};};
  // 0117-G: t_c = the FIRST real transition positive → non-positive, refined by bisection to < 1 µs (≤ 0.5 mm of relative
  // motion). Between two 1 ms steps that both stay positive but cross the face plane, the step is subdivided: a contact
@@ -83,7 +87,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  const ballHole=t=>{let a=null,b=null;for(const s of ball){if(s.epoch!==epoch)continue;if(s.t<=t)a=s;else{b=s;break;}}
   if(!a||!b?.capped||b.bounces!==a.bounces)return null;if(holes.has(b.t))return holes.get(b.t);
   const lo=Math.max(a.t,t0),hi=Math.min(b.t,last),path=[],geos=[];
-  for(let tau=0;tau<=b.t-a.t;tau+=1){const f=flight(a,tau/1000);if(f.z<0)break;path.push(world(f));}
+  for(let tau=0;tau<=b.t-a.t;tau+=1){const f=flight(a,tau/1000);if(f.z<(surface>0?surface-1e-6:0))break;path.push(world(f));}
   let relevant=false;
   for(let tt=Math.ceil(lo);tt<=hi&&!relevant;tt+=1){const r=racketAt(tt,{arm,racket,anchor,side,now,params:p});if(r.missing){relevant=true;break;}geos.push(r.geo);}
   if(!relevant){
@@ -100,7 +104,7 @@ export function resolveContact({arm,racket,anchor,ball,epoch,side,radius,cand,fr
  const refine=(a,s)=>{if(!(s.d<=0)){let lo=a,hi=null;for(let k=1;k<=20;k++){const m=state(a.t+(s.t-a.t)*k/20);if(!m)return {missing:true};if(m.d<=0){hi=m;break;}lo=m;}if(!hi)return null;a=lo;s=hi;}
   for(let k=0;k<30;k++){const m=state((a.t+s.t)/2);if(!m)return {missing:true};if(m.d<=0)s=m;else a=m;}return s;};
  for(let t=Math.ceil(t0);t<=last;t+=p.step){
-  const b=ballAt(t,{ball,epoch,now,params:p}),r=b?racketAt(t,{arm,racket,anchor,side,now,params:p}):{missing:'balle'};
+  const b=ballAt(t,{ball,epoch,now,params:p,surface}),r=b?racketAt(t,{arm,racket,anchor,side,now,params:p}):{missing:'balle'};
   if(!b||r.missing){missing=r.missing??'balle';if(b){gaps++;racketMissing=r.missing;}else if(ballHole(t)?.relevant)ballHoles++;prev=null;continue;}
   const s=state(t),d=s.d;
   // needMargin: this contact exists only thanks to the margin (without it the ball surface would not reach the bed).

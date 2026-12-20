@@ -34,19 +34,28 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
  // reach the screen before it shows the contact. Off: nothing here runs and the P1.6.1 arbitration is unchanged.
  const contact={arm:[],racket:[],anchor:[],ball:[],decisions:[],candidates:[],epoch:0,seq:0,grip:null};
  const contactOn=()=>!!g.training?.contact&&g.placement==='room'&&g.aiSlot!==null;
- const contactReset=()=>{for(const k of ['arm','racket','anchor','ball','candidates'])contact[k]=[];contact.grip=null;contact.accepted=null;delete g.contactEvent;};
+ const contactReset=()=>{for(const k of ['arm','racket','anchor','ball','candidates'])contact[k]=[];contact.grip=null;contact.accepted=null;delete g.contactEvent;delete g.bounceEvents;delete g.bounceSeq;};
  const trimOld=(a,now)=>{while(a.length&&a[0].t<now-2500)a.shift();};
  const vec3=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<5);
  // capped: this tick simulated less than the wall time elapsed (50 ms dt cap under load): the interval since the previous
  // tick is not ballistic in wall time — marked, never a new ball path (no new epoch), never read by the resolver.
+ // A1 (0135-C/0136-G): the bounce events of the surface flight (room-rules) are attached to the current ball path and
+ // recorded for the judge as exact segment starts (bounce) or path ends (end); one inside a capped interval is marked —
+ // a hole for the judge, never an exact frame on the screen.
+ function contactBounces(capped){
+  for(const e of g.bounceEvents??[]){if(e.epoch!==undefined)continue;e.epoch=contact.epoch;if(capped)e.capped=true;
+   contact.ball.push({t:e.t,x:e.x,y:e.y,z:e.z,...(e.end?e.vBefore:e.vAfter),bounces:e.bounces,hitter:e.hitter,phase:'playing',epoch:contact.epoch,bounce:true,...(e.end?{end:true}:{}),...(capped?{capped:true}:{})});}
+ }
  function contactTrack(now,capped=false){
   if(!contactOn())return;
+  contactBounces(capped);
   // A contact accepted between two ticks but AFTER the last one: applied now that the state has passed t_c.
   if(contact.accepted){const {c,r}=contact.accepted;contact.accepted=null;contactApply(c,r,now,now);}
   const h=1-g.aiSlot,b=g.ball,prev=contact.ball.at(-1);
   // A new ball path (feed, point, reset, anything not ballistic) starts a new epoch: nothing is ever read across it.
   if(prev){const dt=(now-prev.t)/1000;if(g.phase!==prev.phase||b.hitter!==prev.hitter||!capped&&b.bounces===prev.bounces&&Math.hypot(b.x-(prev.x+prev.vx*dt),b.y-(prev.y+prev.vy*dt))>1)contact.epoch++;}
-  contact.ball.push({t:now,x:b.x,y:b.y,z:b.z,vx:b.vx,vy:b.vy,vz:b.vz,bounces:b.bounces,hitter:b.hitter,phase:g.phase,epoch:contact.epoch,...(capped?{capped:true}:{})});
+  // A tick at the very instant of a bounce event adds nothing to it (the event is the exact state there).
+  if(!(prev&&prev.t===now&&prev.epoch===contact.epoch))contact.ball.push({t:now,x:b.x,y:b.y,z:b.z,vx:b.vx,vy:b.vy,vz:b.vz,bounces:b.bounces,hitter:b.hitter,phase:g.phase,epoch:contact.epoch,...(capped?{capped:true}:{})});
   const a=courtPoint(roomLine(g,h),g.paddles[h]);contact.anchor.push({t:now,a:[a[0],0,a[2]]});
   for(const k of ['arm','racket','anchor','ball'])trimOld(contact[k],now);
   contactResolve(now);
@@ -88,21 +97,24 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   // Accepted: the ball restarts from ITS OWN CENTRE at t_c with the current launch law (lot A); the same integrator as every
   // tick brings it to the state time. Never a second tick: the incoming path after t_c is replaced, not added to.
   g.ball={...r.ball,hitter:g.ball.hitter};launchRoom(g,h,c.aim,c.power,'return');const start={...g.ball};
-  // tick's `now` only serves the body freshness check (a body posted after the last tick must not look future): real now.
-  for(let tt=r.t;tt<stateT-.01&&g.phase==='playing';){const dt=Math.min(.05,(stateT-tt)/1000);tick(g,dt,nowMs());tt+=dt*1000;}
-  g.lastHit[h]=tDec;g.strokes[h]={seq:++g.strokeSeq,at:tDec,kind:'return'};contact.epoch++;
+  // A1 (0136-G §2): the new path gets its epoch BEFORE the replay, so whatever the replay produces belongs to it.
+  contact.epoch++;
   contact.ball.push({t:r.t,x:start.x,y:start.y,z:start.z,vx:start.vx,vy:start.vy,vz:start.vz,bounces:start.bounces,hitter:start.hitter,phase:'playing',epoch:contact.epoch});
+  // tick's `now` only serves the body freshness check (a body posted after the last tick must not look future): real now.
+  // Its t0 is the SIMULATION time of the replayed step (0136-G §1: never replace now by it), for dating bounce events.
+  for(let tt=r.t;tt<stateT-.01&&g.phase==='playing';){const dt=Math.min(.05,(stateT-tt)/1000);tick(g,dt,nowMs(),tt);contactBounces(false);tt+=dt*1000;}
+  g.lastHit[h]=tDec;g.strokes[h]={seq:++g.strokeSeq,at:tDec,kind:'return'};
   // 0117-G: exact centre and instant (no 2.5 mm rounding), plus the bed geometry the server judged at t_c (court metres)
   // — a REFERENCE for checking the drawn frame, never used to move the drawn racket.
   const R5=a=>a.map(x=>Math.round(x*1e5)/1e5);
-  g.contactEvent={seq:++contact.seq,t:r.t,x:start.x,y:start.y,z:start.z,assisted:r.assisted,face:r.face,radius:g.training.contact.radius??BALL_SIZES.visible,ref:{head:R5(r.geo.head),u:R5(r.geo.u),axis:R5(r.geo.axis),v:R5(r.geo.v)}};
+  g.contactEvent={seq:++contact.seq,t:r.t,x:start.x,y:start.y,z:start.z,vx:start.vx,vy:start.vy,vz:start.vz,epoch:contact.epoch,assisted:r.assisted,face:r.face,radius:g.training.contact.radius??BALL_SIZES.visible,ref:{head:R5(r.geo.head),u:R5(r.geo.u),axis:R5(r.geo.axis),v:R5(r.geo.v)}};
   // Other open candidates of the same pass (a second stroke) are closed as duplicates — never the accepted one itself.
   for(const o of [...contact.candidates])if(o!==c)contactDecide(o,'duplicate',tDec);
   contactDecide(c,'contact',tDec,{t:r.t,assisted:r.assisted,headToward:Math.round(r.headToward*100)/100,epoch:contact.epoch});
   broadcast();
  }
  const validClock=c=>c&&Number.isFinite(c.offset)&&Number.isFinite(c.rtt)&&c.rtt>=0&&c.rtt<=1000?{offset:c.offset,rtt:c.rtt}:null;
- const broadcast=()=>{const data='data: '+JSON.stringify({...snapshot(g),t:r1(nowMs()),ballAt:r1(last),diag,build:BUILD.id})+'\n\n';for(const s of streams){if(s.writableLength>65536){s.destroy();streams.delete(s);}else s.write(data);}};
+ const broadcast=()=>{const data='data: '+JSON.stringify({...snapshot(g),t:r1(nowMs()),ballAt:r1(last),...(contactOn()?{ballEpoch:contact.epoch}:{}),diag,build:BUILD.id})+'\n\n';for(const s of streams){if(s.writableLength>65536){s.destroy();streams.delete(s);}else s.write(data);}};
  const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
  // Hôte local : adresse de bouclage ET nom d'hôte de bouclage (une page tierce qui fait pointer son domaine sur 127.0.0.1 est refusée).
  const local=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host??'');
@@ -188,7 +200,7 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
    if(trace)return send(res,409,{error:'Enregistrement PC en cours : arrête-le (« Arrêter l’enregistrement ») pour t’entraîner sans enregistrer'});
    if(phoneRecOn())return send(res,409,{error:'Enregistrement du téléphone en cours : arrête-le sur le téléphone pour t’entraîner sans enregistrer'});if(g.phase==='finished')return send(res,409,{error:'Relance le match'});
    // P1.6a « Balle lente »: the coach feeds from his service line, with a slower real ballistic ball.
-   const slow=d.ball&&d.slow===true;g.training={kind:d.kind,ball:d.ball,slow,last:null,...(ct!==undefined?{contact:{D:ct.D,margin:ct.margin??CONTACT_DEFAULTS.margin,...(ct.size?{radius:BALL_SIZES[ct.size]}:{})}}:{})};contactReset();g.depths[g.aiSlot]=slow?480+(g.aiSlot===1?1:-1)*SERVICE_HALF:roomBase(g.aiSlot);g.serve=d.kind==='serve'?human:g.aiSlot;g.ball={x:480,y:270,z:0,vx:0,vy:0,vz:0,bounces:0,hitter:null};g.phase='ready';traceEvent({kind:'practice',action:'start',exercise:d.kind,ball:d.ball});broadcast();return send(res,200,{ok:true});}
+   const slow=d.ball&&d.slow===true;g.training={kind:d.kind,ball:d.ball,slow,last:null,...(ct!==undefined?{contact:{D:ct.D,margin:ct.margin??CONTACT_DEFAULTS.margin,radius:BALL_SIZES[ct.size??'visible']}}:{})};contactReset();g.depths[g.aiSlot]=slow?480+(g.aiSlot===1?1:-1)*SERVICE_HALF:roomBase(g.aiSlot);g.serve=d.kind==='serve'?human:g.aiSlot;g.ball={x:480,y:270,z:0,vx:0,vy:0,vz:0,bounces:0,hitter:null};g.phase='ready';traceEvent({kind:'practice',action:'start',exercise:d.kind,ball:d.ball});broadcast();return send(res,200,{ok:true});}
   if(d.action==='feed'){if(!g.training?.ball||g.training.kind==='serve')return send(res,409,{error:'Pas de balle à présenter dans cet exercice'});if(!roomFresh(g,nowMs()))return send(res,409,{error:'Corps perdu par la caméra : replace-toi dans le cadre'});if(g.phase!=='ready')return send(res,409,{error:'Balle précédente encore en jeu'});
    launchRoom(g,g.aiSlot,Number.isFinite(d.aim)?Math.max(-1,Math.min(1,d.aim)):0,.32,g.training.kind==='smash'?'lob':'serve',{slow:g.training.slow,atLine:roomLine(g,human)});traceEvent({kind:'practice',action:'feed',exercise:g.training.kind,slow:g.training.slow});broadcast();return send(res,200,{ok:true});}
   return send(res,400,{error:'Action inconnue'});}
@@ -223,7 +235,7 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
  }catch(e){if(!res.headersSent)send(res,500,{error:'Erreur serveur'});else res.end();console.error(e.message);}};
  const server=tls?https.createServer(tls,handler):http.createServer(handler);let last=nowMs();const step=()=>{const now=nowMs();// dt cap: 50 ms as before; with « Contact tamis » 200 ms — Windows ticks are ~47 ms, so a 50 ms cap made every small
 // stall a non-ballistic (unjudgeable) interval. tickRoom integrates in 1/120 s sub-steps either way.
-const simDt=Math.min((now-last)/1000,g.training?.contact?0.2:0.05);tick(g,simDt,now);contactTrack(now,(now-last)-simDt*1000>1);last=now;if(trace){const b=g.ball;const tr=trials.context();trace.samples.push({t:r1(now),b:[r1(b.x),r1(b.y),r1(b.vx),r1(b.vy)],p:g.paddles.map(r1),ph:g.phase,pl:g.placement,...(g.placement==='room'?{z:r1(b.z),vz:r1(b.vz),depths:g.depths.map(r1)}:{}),...(tr??{})});if(now-trace.t0>=(tr?(['preflight','settling'].includes(tr.phase)?2000:20000):10000))traceFlush();if(now-trace.started>20*60e3){traceStop();console.log('[trace] arrêt automatique après 20 min');}else if(now-trace.beat>15000){traceStop();console.log('[trace] arrêt : plus de signe de vie de la fenêtre caméra depuis 15 s');}}broadcast();};const timer=clock.manual?null:setInterval(step,33);timer?.unref();server.on('close',()=>{if(timer)clearInterval(timer);traceStop();});return {server,handler,g,pin,contact,...(clock.manual?{tick:step}:{}),close:()=>{for(const s of streams)s.end();server.close();}};
+const simDt=Math.min((now-last)/1000,g.training?.contact?0.2:0.05);tick(g,simDt,now,last);contactTrack(now,(now-last)-simDt*1000>1);last=now;if(trace){const b=g.ball;const tr=trials.context();trace.samples.push({t:r1(now),b:[r1(b.x),r1(b.y),r1(b.vx),r1(b.vy)],p:g.paddles.map(r1),ph:g.phase,pl:g.placement,...(g.placement==='room'?{z:r1(b.z),vz:r1(b.vz),depths:g.depths.map(r1)}:{}),...(tr??{})});if(now-trace.t0>=(tr?(['preflight','settling'].includes(tr.phase)?2000:20000):10000))traceFlush();if(now-trace.started>20*60e3){traceStop();console.log('[trace] arrêt automatique après 20 min');}else if(now-trace.beat>15000){traceStop();console.log('[trace] arrêt : plus de signe de vie de la fenêtre caméra depuis 15 s');}}broadcast();};const timer=clock.manual?null:setInterval(step,33);timer?.unref();server.on('close',()=>{if(timer)clearInterval(timer);traceStop();});return {server,handler,g,pin,contact,...(clock.manual?{tick:step}:{}),close:()=>{for(const s of streams)s.end();server.close();}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const port=Number(process.env.PORT||3000);if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT invalide');const tls=process.env.TLS_KEY&&process.env.TLS_CERT?{key:readFileSync(process.env.TLS_KEY),cert:readFileSync(process.env.TLS_CERT)}:null;const app=createApp({port,tls,...(process.env.CAPTURES_DIR?{captures:pathToFileURL(resolve(process.env.CAPTURES_DIR)+sep)}:{})});app.server.on('error',e=>{console.error(e.code,e.message);process.exitCode=1;});app.server.listen(port,'0.0.0.0',()=>console.log(`${tls?'Manettes':'Écran'} : ${tls?'https':'http'}://localhost:${port} | code : ${app.pin}`));
 // C7 : en HTTPS, l'écran du PC reste en HTTP sur 127.0.0.1 (port+1), joignable par ce seul PC : pas d'alerte de certificat sur la TV, aucun port réseau en plus.

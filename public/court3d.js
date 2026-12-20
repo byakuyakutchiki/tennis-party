@@ -108,7 +108,8 @@ export function createCourtRenderer(canvas){
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
-  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(!exact&&state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));const f=flight({x:b.x,y:b.y,z:b.z??0,vx:b.vx,vy:b.vy,vz:b.vz??0},dt);b.x=f.x;b.y=f.y;b.z=Math.max(0,f.z);}const R=ballRadius,p=courtPoint(b.x,b.y,Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
+  if(state.phase==='ready'||state.phase==='playing'){let b=state.phase==='ready'?heldBall(state,state.serve):{...state.ball};if(!exact&&state.phase==='playing'&&tracking&&state.placement==='room'){const dt=Math.min(.045,Math.max(0,(now-receivedAt)/1000));const f=flight({x:b.x,y:b.y,z:b.z??0,vx:b.vx,vy:b.vy,vz:b.vz??0},dt);b.x=f.x;b.y=f.y;b.z=Math.max(0,f.z);}// A1: the exact (« Contact tamis ») frame draws the TRUE centre — no floor that would hide a ball under the ground.
+  const R=ballRadius,p=courtPoint(b.x,b.y,exact&&state.phase==='playing'&&Number.isFinite(b.z)?b.z:Math.max(R*40,b.z??8));r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R};}
   return diagnostic;
  }
  return {render,lastDraw:()=>lastDraw};

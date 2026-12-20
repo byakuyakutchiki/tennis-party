@@ -14,7 +14,7 @@ import {compactAthleteWorld,athleteWorld,racketGeometry} from './athlete3d.js';
 import {racketAxes} from './pose.js';
 import {createHistory,toServer,contactEstimate,contactText,trackRacket,racketFrame,racketSample,validUncertainty} from './sync-diag.js';
 import {createStats,createCoverage,createMonotonic,observedProvenance,statText,coverageText} from './timeline.js';
-import {createViewTrack,pushBall,pushAnchor,pushPose,applyContact,presentAt} from './view-time.js';
+import {createViewTrack,resetViewTrack,pushBall,pushAnchor,pushPose,applyContact,applyBounce,presentAt} from './view-time.js';
 import {classifyStroke,STROKE_NAMES} from './stroke-classifier.js';
 import {PILOT,DRILL_CUES,FED,STROKE_LABELS,drillWindow,drillPhase,feedAt,trialOutcome,summarizeDrill} from './drill.js';
 import {createBodyRecorder} from './body-rec.js';
@@ -61,7 +61,7 @@ const view=createViewTrack();let pendingArm=[],viewFrames=[];
 const contactD=()=>state?.training?.contact&&room()&&compact()?state.training.contact.D:null;
 // Read-only view for the synthetic browser check (displayed ball per frame, counters). Nothing is sent or stored.
 globalThis.tennisView=()=>{const sn=serverNow();let racket=null;if(sn!==null){const T=sn-(contactD()??0),w=hands.sample(T,{maxGap:STRING_GAP_MS}),q=racketSample(rackets,T,{maxGap:STRING_RACKET_AGE_MS});if(w&&q){const g=racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),0,racketAxes(q.q,side()));racket={head:g.head,normal:g.v};}}
- return {frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,serverNow:sn,wall:Date.now(),racket};};
+ return {frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
 // P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
 // nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
 const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;
@@ -133,7 +133,10 @@ function onState(s){
  // P1.6b (0096-G): the swings of THIS snapshot (the return that turned the ball comes in the same snapshot) are counted
  // before the pass closes; the pass ends at the last INCOMING ball sample, and a loss marker cuts the ball path, so
  // nothing is interpolated across a return, a point or a new rally (ballAt is the last physics tick, not the event).
- if(s.placement==='room'&&s.training?.contact){if(s.contactEvent)applyContact(view,s.contactEvent);pushBall(view,s.phase==='playing'&&Number.isFinite(s.ballAt)?s.ballAt:s.t,s.phase==='playing'?s.ball:null);pushAnchor(view,s.t,s.paddles[h],s.depths?.[h]);}
+ // A1: full ball states with their path epoch, and the bounce events (exact segment starts, key frames) BEFORE the tick
+ // sample that follows them; the ground is the training's one physical radius.
+ if(s.placement==='room'&&s.training?.contact){view.surface=(s.training.contact.radius??ballRadius())*40;if(s.contactEvent)applyContact(view,s.contactEvent);for(const e of s.bounceEvents??[])applyBounce(view,e);
+  pushBall(view,s.phase==='playing'&&Number.isFinite(s.ballAt)?s.ballAt:s.t,s.phase==='playing'?s.ball:null,{epoch:s.ballEpoch});pushAnchor(view,s.t,s.paddles[h],s.depths?.[h]);}
  if(s.placement==='room'){const lastB=balls.last(),done=passStep(passes,s,h,{swings:newSwings,endAt:lastB?.value?lastB.t:undefined});
   // eventAt: when the pass was closed (the same time passStep gave the tracker), for the unknown final interval (A4).
   // A return is decided when its swing ARRIVES, after the last physics tick: the interval in between is unknown.
@@ -247,7 +250,7 @@ $('trainStart').onclick=async()=>{
  if(recording){trainStatus('Impossible de démarrer : enregistrement PC en cours — clique « Arrêter l’enregistrement » pour t’entraîner sans enregistrer.',true);return;}
  try{await clock.sync();const cD=$('trainContact').value,contactOpt=ball&&cD!==''&&trainKind!=='serve'?{D:Number(cD),margin:Number($('trainMargin').value)/100,size:$('ballSize').value}:undefined;
   if(contactOpt&&!compact()){trainStatus('Le contact au tamis demande le suivi « Petit salon · buste ».',true);return;}
-  await post('/api/practice',{action:'start',kind:trainKind,ball,slow:ball&&$('trainSlow').checked,...(contactOpt?{contact:contactOpt}:{})});view.balls=[];view.anchors=[];view.poses=[];view.lastT=-Infinity;view.violations=0;view.fallbacks=0;view.missing={};view.impact=null;view.impacts=[];view.accepted=0;view.shown=0;view.impactMissing=0;view.impactMissed=0;viewFrames=[];training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
+  await post('/api/practice',{action:'start',kind:trainKind,ball,slow:ball&&$('trainSlow').checked,...(contactOpt?{contact:contactOpt}:{})});resetViewTrack(view);viewFrames=[];training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
   // The panel folds away: only the progress button stays, so nothing covers the court or the cue.
   $('trainPanel').hidden=true;trainStatus(TRAINING_NAMES[trainKind]+(ball?(ball&&$('trainSlow').checked?' avec balle lente':' avec balle'):' sans balle')+' : attends « '+(ball?(trainKind==='serve'?'SERS !':'BALLE !'):'FAIS UN '+TRAINING_NAMES[trainKind])+' » sur la TV.');controls();}
  catch(e){trainStatus('Impossible de démarrer : '+e.message,true);}};
@@ -430,7 +433,7 @@ function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visual
  if(state?.placement==='room'&&state.aiSlot===null&&localLive(t)){renderState={...state,aiSlot:1,players:['Aperçu de ton corps',null],paddles:[270,270],depths:[roomBase(0),roomBase(1)]};placeRoom(renderState,0,tracked.x,tracked.z);renderTracking=true;}
  // Contact option: ball, anchor, pose AND phone orientation at the same T_vue (never the live orientation on a past arm);
  // the impact frame is drawn exactly at t_c. A source missing at T_vue: live view for this frame (counted), never an impact.
- let renderPose=pose,racketAx=racketNow(),exact=false,impact=null,radius=ballRadius();const D=contactD(),sn=serverNow();
+ let renderPose=pose,racketAx=racketNow(),exact=false,impact=null,bounce=null,radius=ballRadius();const D=contactD(),sn=serverNow();
  if(D!==null&&renderState===state&&sn!==null){const f=presentAt(view,sn,D);radius=state.training.contact.radius??radius;
   const q=racketSample(rackets,f.T,{maxGap:STRING_RACKET_AGE_MS}),qOk=!!q&&observedProvenance(q.provenance)&&q.timed;
   if(f.anchor&&f.pose){const h=human(),paddles=[...state.paddles],depths=[...(state.depths??[])];paddles[h]=f.anchor.paddle;if(Number.isFinite(f.anchor.depth))depths[h]=f.anchor.depth;
@@ -438,10 +441,14 @@ function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visual
    renderState={...state,phase:f.ball?'playing':state.phase==='playing'?'view-gap':state.phase,ball:f.ball?{...state.ball,...f.ball}:state.ball,paddles,depths};renderPose=f.pose;exact=true;
    racketAx=q?racketAxes(q.q,side()):null;if(!qOk){view.missing['orientation à T']=(view.missing['orientation à T']??0)+1;}
    if(f.impact){if(f.ball&&qOk)impact=f.impact;else{view.impactMissing=(view.impactMissing??0)+1;view.impact=null;}}
+   if(f.bounce)bounce={T:f.T,ev:f.bounce};
    if(f.ball){viewFrames.push({T:Math.round(f.T*1000)/1000,x:f.ball.x,y:f.ball.y,z:f.ball.z,at:sn,impact:!!impact});if(viewFrames.length>600)viewFrames.shift();}
    if(!f.ball&&state.phase==='playing'){view.missing.balle=(view.missing.balle??0)+1;}}
-  else{if(f.impact){view.impactMissing=(view.impactMissing??0)+1;view.impact=null;}if(state?.phase==='playing'){view.fallbacks++;const k=!f.anchor?'ancre':'pose';view.missing[k]=(view.missing[k]??0)+1;}}}
+  // A1: a bounce key frame that cannot be drawn exactly (anchor or pose missing at T_vue) is counted missing, not shown.
+  else{if(f.bounce){view.bounceStats.shown--;view.bounceStats.missing++;}if(f.impact){view.impactMissing=(view.impactMissing??0)+1;view.impact=null;}if(state?.phase==='playing'){view.fallbacks++;const k=!f.anchor?'ancre':'pose';view.missing[k]=(view.missing[k]??0)+1;}}}
  const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,now:t,ballRadius:radius,exact});
+ // A1 bounce frame: gap between the DRAWN ball surface and the ground (court metres), read back on the draw data.
+ if(bounce){const d=renderer?.lastDraw?.();view.bounceFrames=[...(view.bounceFrames??[]),{T:bounce.T,seq:bounce.ev.seq,end:!!bounce.ev.end,gap:d?.ball?Math.round((d.ball.p[1]-d.ball.radius)*1e6)/1e6:null,wall:Date.now()}].slice(-20);}
  // Impact frame: signed gap between the DRAWN ball surface and the DRAWN string bed, from what was handed to the renderer.
  if(impact){const d=renderer?.lastDraw?.();view.impact=null;
   if(d?.racket&&d.ball){const geo=racketGeometry(d.racket.wrist,d.racket.elbow,d.racket.side,d.racket.angle,d.racket.orient),l=local(d.ball.p,geo),signed=Math.hypot(ellipseGap(l.x,l.y),l.n)-d.ball.radius;

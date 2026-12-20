@@ -44,8 +44,8 @@ export function swingResult(g,i,now,aim=0,power=.5){
  acceptedStroke(g,i,now,'return');return {hit:true,reason:'return'};
 }
 export function swing(g,i,now,aim=0,power=.5){return swingResult(g,i,now,aim,power).hit;}
-export function tick(g,dt,now=performance.now()){
- if(g.placement==='room')return tickRoom(g,dt,now,swing);
+export function tick(g,dt,now=performance.now(),t0){
+ if(g.placement==='room')return tickRoom(g,dt,now,swing,t0);
  for(let i=0;i<2;i++){if(!g.players[i])continue;let target=g.targets[i];if(i!==g.aiSlot&&g.placement!=='tilt'){const fresh=g.placement==='camera'&&g.body&&now-g.body.at>=0&&now-g.body.at<350;target=fresh?lateralTarget(i,g.body.position):intercept(g,i);if(g.placement==='camera'&&!fresh&&g.body)g.body=null;}else if(target===null&&g.phase==='playing')target=clamp(g.ball.y,55,H-55);if(target!==null){const delta=target-g.paddles[i];g.paddles[i]+=Math.sign(delta)*Math.min(Math.abs(delta),dt*(i!==g.aiSlot&&g.placement!=='tilt'?750:g.targets[i]===null?490:1100));}}
  if(g.aiSlot!==null&&g.phase==='ready'&&g.serve===g.aiSlot){swing(g,g.aiSlot,now,0,.4);}
  if(g.phase!=='playing')return;const b=g.ball;
