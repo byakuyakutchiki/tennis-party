@@ -114,7 +114,7 @@ test('0089-G server: training and recordings never mix (PC trace, phone REC, mea
  assert.deepEqual(snap(),before,'nothing written, changed or deleted during the training');
  await post('/api/practice',{admin,action:'stop'});
 });
-test('0090-G server: phone REC is an explicit state — declared before the first segment, refused during training; consented segments kept and written later',async t=>{
+test('TEMPS RÉEL 0090-G server: phone REC is an explicit state — declared before the first segment, refused during training; consented segments kept and written later',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (même fichier, « horloge simulée »)'},async t=>{
  const dir=mkdtempSync(join(tmpdir(),'tp152-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep),recBeatMs:300});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>app.close());
  const base='http://127.0.0.1:'+app.server.address().port,post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,body:await r.json()};};
@@ -137,6 +137,37 @@ test('0090-G server: phone REC is an explicit state — declared before the firs
  // A REC that stopped beating (phone closed) expires: it never locks the training forever.
  assert.equal((await post('/api/rec',{token,on:true})).status,200);assert.equal((await start()).status,409);
  await new Promise(res=>setTimeout(res,350));assert.equal((await start()).status,200,'stale REC declaration expired');
+});
+// 0128-G §2 — MIGRATION of the test above (kept as « TEMPS RÉEL » in test:charge). The REC beats run on an injected manual
+// clock (declaration limit 300 ms checked at 299 / 300 ms), and the phone queue is awaited through the recorder's own
+// signals — the HTTP promise of the upload, then the render it triggers — bounded at 5 s (an explicit failure), never a sleep.
+test('0090-G server (horloge simulée): phone REC is an explicit state — declared before the first segment, refused during training; consented segments kept and written later',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tp152s-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const clock={t:5_000_000,manual:true,now(){return this.t;}};
+ const app=createApp({pin:'123456',captures:pathToFileURL(dir+sep),recBeatMs:300,clock});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(()=>{app.close();app.server.closeAllConnections?.();});
+ const base='http://127.0.0.1:'+app.server.address().port,post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,body:await r.json()};};
+ const {admin}=await (await fetch(base+'/api/host')).json();await post('/api/reset',{admin,mode:'solo',immersive:true});const {body:{token}}=await post('/api/join',{name:'Ludo',pin:'123456'});
+ const start=()=>post('/api/practice',{admin,action:'start',kind:'forehand',ball:false});
+ assert.equal((await post('/api/rec',{token,on:true})).status,200);
+ const a=await start();assert.equal(a.status,409);assert.match(a.body.error,/téléphone/);assert.equal(app.g.training,undefined);
+ // Recorder signals: every upload promise is kept; nextRender(pred) resolves on the first render matching pred, or fails at 5 s.
+ let tt=0,online=false,last=null,upload=null;const timers=[],waiters=[],ev={acceleration:{x:1,y:0,z:0},accelerationIncludingGravity:{x:0,y:9.8,z:0},rotationRate:{alpha:0,beta:50,gamma:0},interval:16};
+ const nextRender=(pred,what)=>new Promise((res,rej)=>{const w={pred,res};waiters.push(w);const to=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);rej(Error('recorder: no render '+what+' within 5 s'));},5000);w.res=x=>{clearTimeout(to);res(x);};});
+ const render=st=>{last=st;for(const w of [...waiters])if(w.pred(st)){waiters.splice(waiters.indexOf(w),1);w.res(st);}};
+ const r=createRecorder({send:b=>(upload=(async()=>{if(!online)throw Error('PC injoignable');const x=await post('/api/capture',{token,...b});if(x.status!==200)throw Error(x.body.error);return x.body;})()),render,clock:()=>tt,later:f=>timers.push(f)});
+ r.start();for(let k=0;k<20;k++){tt+=16;r.motion(ev);r.orientation({alpha:1,beta:20,gamma:0});}
+ let seen=nextRender(st=>!!st.error,'with the offline error');r.stop();await seen;assert.equal(last.queue,1);assert.equal(timers.length,1,'one retry scheduled');
+ assert.equal((await post('/api/rec',{token,on:false})).status,200);
+ assert.equal((await start()).status,200,'REC declared off → free training allowed');
+ const b=await post('/api/rec',{token,on:true});assert.equal(b.status,409,'REC refused during the training, with a visible reason');assert.match(b.body.error,/Retour/);
+ online=true;seen=nextRender(st=>/gardé sur le téléphone/.test(st.error??''),'with the refusal');timers.shift()();await upload.catch(()=>{});await seen;
+ assert.equal(last.queue,1,'segment refused during the training but KEPT on the phone');assert.match(last.error,/gardé sur le téléphone/);assert.equal(readdirSync(dir).length,0);
+ await post('/api/practice',{admin,action:'stop'});seen=nextRender(st=>st.sent===1,'after the upload');timers.shift()();await upload;await seen;
+ assert.equal(last.queue,0);assert.equal(last.sent,1);assert.equal(readdirSync(dir).length,1,'consented segment written after the training');
+ // A REC that stopped beating (phone closed) expires after exactly recBeatMs on the server clock: fresh at 299, expired at 300.
+ const beat=clock.t;assert.equal((await post('/api/rec',{token,on:true})).status,200);assert.equal((await start()).status,409);
+ clock.t=beat+299;assert.equal((await start()).status,409,'REC still fresh at 299 ms');
+ clock.t=beat+300;assert.equal((await start()).status,200,'stale REC declaration expired at 300 ms');
 });
 test('engine practice: no coach serve, no coach return, no score; no ball launched without the ball option',()=>{
  const g=room();bodyPosition(g,0,1000,{depth:0});g.serve=1;g.training={kind:'forehand',ball:false,last:null};tick(g,.016,1010);assert.equal(g.phase,'ready','coach waits');

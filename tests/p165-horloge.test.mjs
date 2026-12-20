@@ -228,6 +228,21 @@ test('N5 routes: bed held still on the ball path (G1 from the phone, arm immobil
  const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],speed:0});delivered(r);
  assert.equal(r.dec?.status,'gesture',show(r));close(r.dec.t,TC,.05);assert.equal(r.event,null);assert.notEqual(r.ball.hitter,0);
 });
+// 0128-G §2 — MIGRATION of the wall-clock routes TP-C03 (p163-contact, kept as « TEMPS RÉEL » in test:charge). Same G1,
+// same ball; the wait is no longer a sleep: every tick and arrival is dated, and the run goes to END, past the window + wait.
+// By hand: the ball surface reaches the bed plane at t_c whatever the head speed (the plane is there at t_c), so the first
+// meeting is at t_c; still (0) or receding (−2 m/s) the head does not move toward the ball → « gesture », never returned.
+for(const speed of [0,-2])test('TP-C03 migrated: same ball, same G1, bed '+(speed?'receding '+speed+' m/s':'still')+' → the ball meets it at t_c but is NOT returned (« gesture »), one decision, no event', async t=>{
+ const r=await play(await simServer(t),{ticks:CALENDARS['33 ms'],speed});delivered(r);
+ assert.equal(r.decs.length,1,show(r));assert.equal(r.dec.status,'gesture',show(r));close(r.dec.t,TC,.05,'t_c');
+ assert.equal(r.event,null,show(r));assert.ok(!r.track.some(b=>b.hitter===0),'ball never returned by the player');
+});
+// D = 20 ms < δ = 25: the budget t_c + D − δ is before t_c itself — no decision can reach the screen in time.
+test('TP-C03 migrated: display budget D = 20 ms < δ → « late », never applied, no event, ball not returned', async t=>{
+ const r=await play(await simServer(t,{D:20}),{ticks:CALENDARS['33 ms']});delivered(r);
+ assert.equal(r.decs.length,1,show(r));assert.equal(r.dec.status,'late',show(r));close(r.dec.t,TC,.05,'the contact exists at t_c, only too late');
+ assert.equal(r.event,null,show(r));assert.ok(!r.track.some(b=>b.hitter===0),'ball never returned by the player');
+});
 
 // ---------- 5. Determinism: REPEAT runs per calendar (TP_REPEAT, 200 by default), EACH checked against its oracle, one
 // server per run disposed before the next; the count, the distribution and every failure are printed.

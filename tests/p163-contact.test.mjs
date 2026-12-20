@@ -191,7 +191,7 @@ test('ROUTES TP-C05: the contact option is refused without ball, for the serve e
  assert.deepEqual(s.app.g.training.contact,{D:100,margin:.03});
 });
 
-test('ROUTES TP-C03: same ball, same G1, bed still or receding → the ball meets it but is NOT returned (gesture)', async t=>{
+test('TEMPS RÉEL ROUTES TP-C03: same ball, same G1, bed still or receding → the ball meets it but is NOT returned (gesture)',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (tests/p165-horloge, « TP-C03 migrated »)'}, async t=>{
  for(const speed of [0,-2]){
   const s=await server(t,{contact:{D:150,margin:0}});const {sw}=await playScene(s,{speed});assert.equal(sw.body.reason,'candidate');await wait(60);
   const dec=s.app.contact.decisions.at(-1);assert.equal(dec?.status,'gesture',speed+' m/s : '+JSON.stringify(dec));assert.ok(s.app.g.ball.vx<0,'ball not returned');
@@ -199,7 +199,7 @@ test('ROUTES TP-C03: same ball, same G1, bed still or receding → the ball meet
  }
 });
 
-test('ROUTES TP-C03: decision that cannot reach the screen in time (D 20 ms < δ) → late, never applied', async t=>{
+test('TEMPS RÉEL ROUTES TP-C03: decision that cannot reach the screen in time (D 20 ms < δ) → late, never applied',{skip:process.env.npm_lifecycle_event==='test:charge'?false:'temps mural : étape « charge réelle » à part (npm run test:charge), non bloquante et publiée ; assertions migrées sur l’horloge déterministe (tests/p165-horloge, « TP-C03 migrated »)'}, async t=>{
  const s=await server(t,{contact:{D:20,margin:0}});await playScene(s,{});await wait(60);
  assert.equal(s.app.contact.decisions.at(-1)?.status,'late');assert.ok(s.app.g.ball.vx<0);
 });
