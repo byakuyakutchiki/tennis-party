@@ -10,7 +10,7 @@ export const ACTIVE={acceleration:12,rotation:240},QUIET={acceleration:5,rotatio
 // before the peak, and stayed silent on 135 small movements on which G1 fires.
 export const SHADOW_ROTATION=450;
 export function createStrokeFeatures({maxGap=120,maxMs=1200,gravityTau=150}={}){
- let gravity=null,gravityAt=null,episode=null,last=null;
+ let gravity=null,gravityAt=null,episode=null,last=null,lastTimed=false;
  const finish=(e,cut)=>{
   const peak=e.peak,w=peak.w,u=e.gravity;
   const up=u?u[0]*w[0]+u[1]*w[1]+u[2]*w[2]:null,norm=Math.hypot(...w);
@@ -18,27 +18,30 @@ export function createStrokeFeatures({maxGap=120,maxMs=1200,gravityTau=150}={}){
    shadowAt:e.shadowAt,upRate:up===null?null:Math.round(up),horizRate:up===null?null:Math.round(Math.sqrt(Math.max(0,norm*norm-up*up))),
    gravityAge:e.gravityAt===null?null:Math.round(e.start-e.gravityAt),cut,partial:false};
  };
- return {reset(){gravity=null;gravityAt=null;episode=null;last=null;},
+ return {reset(){gravity=null;gravityAt=null;episode=null;last=null;lastTimed=false;},
   // A G1 hit fired during the current gesture: link both by the same request id.
   tag(requestId){if(episode&&!episode.requestId)episode.requestId=requestId;},
+  // A read-only preview linked to G1, never a new detector or permission to hit.
+  peek(){return episode?.requestId?{...finish(episode,false),provisional:true,timed:episode.timed}:null;},
+  lastTimed(){return lastTimed;},
   update(s){
    const t=s?.t,a=vec(s?.acceleration,['x','y','z']),g=vec(s?.accelerationIncludingGravity,['x','y','z']),r=vec(s?.rotationRate,['alpha','beta','gamma']);
-   if(!fin(t)||!r||last!==null&&t<=last)return null;
+   if(!fin(t)||!r||last!==null&&t<=last){if(episode&&s?.timed!==true)episode.timed=false;return null;}
    let out=null;
-   if(last!==null&&t-last>maxGap){if(episode)out={start:episode.start,peak:null,end:last,requestId:episode.requestId,partial:true};episode=null;gravity=null;gravityAt=null;}
+   if(last!==null&&t-last>maxGap){if(episode){out={start:episode.start,peak:null,end:last,requestId:episode.requestId,partial:true};lastTimed=false;}episode=null;gravity=null;gravityAt=null;}
    last=t;
    const w=[r[1],r[2],r[0]],rotation=Math.hypot(...w),acceleration=a?Math.hypot(...a):0;
    const active=acceleration>ACTIVE.acceleration||rotation>ACTIVE.rotation,quiet=acceleration<QUIET.acceleration&&rotation<QUIET.rotation;
    if(!episode){
     // Gravity follows the phone between gestures only (linear part removed).
     if(g&&a&&!active){const v=[g[0]-a[0],g[1]-a[1],g[2]-a[2]],n=Math.hypot(...v);if(n>6&&n<14){const u=v.map(x=>x/n),k=gravity?1-Math.exp(-Math.max(1,t-gravityAt)/gravityTau):1;gravity=gravity?gravity.map((x,i)=>x+(u[i]-x)*k):u;const m=Math.hypot(...gravity);gravity=gravity.map(x=>x/m);gravityAt=t;}}
-    if(active)episode={start:t,samples:[t],peak:{t,w,rotation},maxAccel:acceleration,gravity:gravity?[...gravity]:null,gravityAt,requestId:null,shadowAt:rotation>=SHADOW_ROTATION?t:null};
+    if(active)episode={timed:s.timed===true,start:t,samples:[t],peak:{t,w,rotation},maxAccel:acceleration,gravity:gravity?[...gravity]:null,gravityAt,requestId:null,shadowAt:rotation>=SHADOW_ROTATION?t:null};
     return out;
    }
-   episode.samples.push(t);episode.maxAccel=Math.max(episode.maxAccel,acceleration);
+   episode.timed=episode.timed&&s.timed===true;episode.samples.push(t);episode.maxAccel=Math.max(episode.maxAccel,acceleration);
    if(rotation>episode.peak.rotation)episode.peak={t,w,rotation};
    if(episode.shadowAt===null&&rotation>=SHADOW_ROTATION)episode.shadowAt=t;
-   if(quiet||t-episode.start>=maxMs){out=finish(episode,!quiet);episode=null;}
+   if(quiet||t-episode.start>=maxMs){out=finish(episode,!quiet);lastTimed=episode.timed;episode=null;}
    return out;
   }};
 }

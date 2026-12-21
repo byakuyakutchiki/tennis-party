@@ -58,6 +58,23 @@ const racketGrip={grip:null};
 // P1.6.3 « Contact tamis » (option of the solo training with ball, compact mode): ball, body and racket drawn at ONE past
 // instant T_vue = now − D (view-time.js); camera arm frames sent to the server, which alone decides the contact.
 const view=createViewTrack();let pendingArm=[],viewFrames=[];
+// B1b.2 opt-in queue separate from the existing contact and REC paths.
+let intentArm=[],intentEpoch=null,intentBodyKey=null;
+const newBodyKey=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,'0')).join('');
+function intentMeta(){
+ const e=state?.intentObservation?.enabled&&!state.training?.contact&&!recording&&room()?state.intentObservation.epoch:null;
+ if(e!==intentEpoch){intentEpoch=e;intentArm=[];}
+ if(!e||pendingArm.length)return {};
+ intentBodyKey??=newBodyKey();
+ return {intentEpoch:e,intentBodyKey,intentArm:intentArm.splice(0,6)};
+}
+function queueIntentFrame(sample){
+ const e=state?.intentObservation?.enabled&&!state.training?.contact&&!recording&&room()?state.intentObservation.epoch:null;
+ if(e!==intentEpoch){intentEpoch=e;intentArm=[];}
+ if(!e)return;
+ if(intentArm.length>=6)intentArm=[{t:sample.t,lost:true}];
+ else intentArm.push(sample);
+}
 const contactD=()=>state?.training?.contact&&room()&&compact()?state.training.contact.D:null;
 // Read-only view for the synthetic browser check (displayed ball per frame, counters). Nothing is sent or stored.
 globalThis.tennisView=()=>{const sn=serverNow();let racket=null;if(sn!==null){const T=sn-(contactD()??0),w=hands.sample(T,{maxGap:STRING_GAP_MS}),q=racketSample(rackets,T,{maxGap:STRING_RACKET_AGE_MS});if(w&&q){const g=racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),0,racketAxes(q.q,side()));racket={head:g.head,normal:g.v};}}
@@ -300,8 +317,8 @@ function drillView(){
 $('drill').onclick=()=>{const why=drillBlock();if(why){notice('Séance guidée : '+why);text('drillStatus','Impossible de démarrer : '+why);return;}drill={program:[...PILOT],index:0,results:[],current:null,outside:0,retries:0,stop:false,finished:false,busy:false,status:null,view:null};drillView();};
 $('drillStop').onclick=()=>{if(drill&&!drill.finished){drill.stop=true;drill.status='Arrêt après cet essai.';drillView();}};
 $('drillCancel').onclick=()=>{const c=drill?.current;if(c)post('/api/trial',{action:'cancel',trialId:c.id}).catch(e=>{drill.status='⚠ '+e.message;});};
-function lose(){if(!serverLost&&host){serverLost=true;post('/api/body',{lost:true}).catch(()=>{});}}
-function clearTrack(){classRef=null;hands.clear();anatomy.clear();cal=null;rigCal=null;neutral=null;tracked=null;pose=null;tracker.clear();compactTracker.clear();compactObserved=null;display.reset();lastSeen=-Infinity;lose();}
+function lose(){if(!serverLost&&host){serverLost=true;post('/api/body',{lost:true,...intentMeta()}).catch(()=>{});}}
+function clearTrack(){intentArm=[];intentBodyKey=null;classRef=null;hands.clear();anatomy.clear();cal=null;rigCal=null;neutral=null;tracked=null;pose=null;tracker.clear();compactTracker.clear();compactObserved=null;display.reset();lastSeen=-Infinity;lose();}
 async function stop(){gen++;active=false;starting=false;calibration=null;clearTrack();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;pipeline?.stop();pipeline=null;points=null;rawWorld=null;ctx.clearRect(0,0,320,180);text('inferenceStatus','Suivi arrêté');camera('Caméra arrêtée.');if(recording)await stopRecording();controls();}
 $('stop').onclick=stop;
 $('start').onclick=async()=>{if(active||starting)return;starting=true;controls();const id=++gen;camera('Chargement du suivi local…');try{
@@ -372,16 +389,22 @@ function acceptPose(r){
   if(feet&&aligned){tracked=feet;lastSeen=t;display.update(aligned,t,{smooth:true,lockXY:true});measured=aligned;}
   else if(t-lastSeen>=200){tracked=null;display.update(null,t);}
  }
- record(frameT,measured);
+ record(frameT,measured,Number.isFinite(capture)&&t-capture>=0&&t-capture<500);
  preview();
 }
 // P1.4: same world as the court display (anchor = served position), stamped with the frame time.
 // A frame without a measure (body lost, wrist hidden) pushes a LOSS marker: no interpolation across it.
-function record(frameT,measured){
- const srv=toServer(frameT,clock.get());if(!srv||!cal)return;if(!mono.arm.check(srv.t))return;
+function record(frameT,measured,trueCapture=false){
+ const srv=toServer(frameT,clock.get());if(!srv||!cal){queueIntentFrame({t:null,lost:true});return;}if(!mono.arm.check(srv.t)){queueIntentFrame({t:srv.t,lost:true});return;}
  const anat=measured&&classRef?compactPose(points,rawWorld,classRef):null;anatomy.push(srv.t,anat??null);
  if(!room())return;const h=human(),s=side(),anchor=measured?courtPoint(roomLine(state,h),state.paddles[h]):null,w=measured?(compact()?compactAthleteWorld:athleteWorld)(measured,anchor,s):null,j=$('hand').value==='left'?15:16;
  hands.push(srv.t,w?.[j]&&w[j-2]?[...w[j],...w[j-2]]:null,{received:serverNow()});
+ if(state?.intentObservation?.enabled&&!state.training?.contact&&!recording){
+  const round=v=>Math.round(v*10000)/10000,t=Math.round(srv.t*10)/10;
+  const c=clock.get(),timed=trueCapture&&c&&performance.now()-c.at<30000&&Number.isFinite(srv.uncertainty)&&srv.uncertainty<=40;
+  const visible=[j,j-2].every(i=>points?.[i]?.visibility>=.65&&rawWorld?.[i]&&[rawWorld[i].x,rawWorld[i].y,rawWorld[i].z].every(Number.isFinite));
+  queueIntentFrame(timed&&visible&&w?.[j]&&w[j-2]?{t,source:'capture',uncertainty:round(srv.uncertainty),wrist:w[j].map((v,k)=>round(v-anchor[k])),elbow:w[j-2].map((v,k)=>round(v-anchor[k]))}:{t,lost:true});
+ }
  // Contact option: this frame (pose for the delayed view; wrist and elbow RELATIVE to the anchor, for the server).
  if(contactD()!==null){pushPose(view,srv.t,measured??null);if(w?.[j]&&w[j-2]){pendingArm.push({t:Math.round(srv.t*10)/10,wrist:w[j].map((v,k)=>v-anchor[k]),elbow:w[j-2].map((v,k)=>v-anchor[k])});if(pendingArm.length>16)pendingArm.shift();}}else pendingArm=[];
 }
@@ -393,7 +416,7 @@ function drawOverlay(joints){
  for(const [a,b] of BONES){const p=joints[a],q=joints[b];if(!p||!q)continue;overlayCtx.beginPath();overlayCtx.moveTo(p.x*w,p.y*h);overlayCtx.lineTo(q.x*w,q.y*h);overlayCtx.stroke();}
  overlayCtx.fillStyle='#ffcb66';for(const p of Object.values(joints)){if(!p)continue;overlayCtx.beginPath();overlayCtx.arc(p.x*w,p.y*h,Math.max(3,h/240),0,2*Math.PI);overlayCtx.fill();}
 }
-async function sendBody(t){if(!host||sending||!room()||!connected||t-lastSent<(pendingArm.length?0:50))return;if(!localLive(t)){lose();return;}lastSent=t;sending=true;serverLost=false;try{const t0=performance.now();await post('/api/body',{position:tracked.x,depth:tracked.z,hand:$('hand').value,at:t,...(pendingArm.length?{arm:pendingArm.splice(0)}:{})});measure('bodyPost',performance.now()-t0);}catch(e){serverLost=true;text('status',e.message);}finally{sending=false;if(!localLive(performance.now()))lose();}}
+async function sendBody(t){if(!host||sending||!room()||!connected||t-lastSent<(pendingArm.length?0:50))return;if(!localLive(t)){lose();return;}lastSent=t;sending=true;serverLost=false;try{const t0=performance.now();await post('/api/body',{position:tracked.x,depth:tracked.z,hand:$('hand').value,at:t,...intentMeta(),...(pendingArm.length?{arm:pendingArm.splice(0)}:{})});measure('bodyPost',performance.now()-t0);}catch(e){serverLost=true;text('status',e.message);}finally{sending=false;if(!localLive(performance.now()))lose();}}
 const rec=createBodyRecorder({send:d=>post('/api/body-capture',d),render:s=>{text('recStatus',(s.on?'● Capture active':'Capture arrêtée')+' · '+s.sent+' segments · '+s.queue+' en attente'+(s.error?' · '+s.error:''));},timebase:()=>clock.get(),meta:()=>({hand:$('hand').value,calibration:null,...(drill?.current?{trialId:drill.current.id}:{})})});
 async function stopRecording(){if(!recording)return;recording=false;rec.stop();recordBusy=true;controls();try{await post('/api/trace',{on:false});}catch(e){notice(e.message);}finally{recordBusy=false;$('record').textContent='Enregistrer articulations + jeu';controls();}}
 $('record').onclick=async()=>{if(recording){await stopRecording();return;}recordBusy=true;controls();try{const sync=await clock.sync();if(!sync||sync.rtt>150||!active||!room())throw Error('Synchronisation ou suivi indisponible');await post('/api/trace',{on:true});if(!active){await post('/api/trace',{on:false});return;}recording=true;rec.start();beat=performance.now();lastSync=beat;$('record').textContent='Arrêter l’enregistrement';notice('Articulations et jeu enregistrés sur le PC. Active aussi l’enregistrement du téléphone pour les trois sources.');}catch(e){notice(e.message);}finally{recordBusy=false;controls();}};
