@@ -1,4 +1,4 @@
-// B1b.2 — opt-in memory-only passive transport. Never authorizes a stroke.
+// B1b.3 — opt-in memory-only passive transport. Never authorizes a stroke.
 import {randomBytes} from 'node:crypto';
 import {enableReturnObservation} from './return-observation.mjs';
 import {evaluateObservedReturn} from './return-observation-eval.mjs';
@@ -12,9 +12,19 @@ const fresh=(t,now)=>fin(t)&&t>=now-WINDOW&&t<=now+5;
 const uncertainty=u=>fin(u)&&u>=0&&u<=40;
 const clock=d=>d&&fin(d.offset)&&fin(d.rtt)&&d.rtt>=0&&d.rtt<=80?d:null;
 const same=(a,b)=>a&&b&&['sessionId','matchId','gripId','slot'].every(k=>a[k]===b[k]);
+const equalVec=(a,b,sign=1)=>a.length===b.length&&a.every((x,i)=>x===sign*b[i]);
+function equalSample(name,a,b){
+ if(name==='anchor')return equalVec(a.a,b.a);
+ if(a.uncertainty!==b.uncertainty||a.timed!==b.timed)return false;
+ if(name==='arm')return a.source===b.source&&equalVec(a.wrist,b.wrist)&&equalVec(a.elbow,b.elbow);
+ // q and -q represent the same orientation.
+ return equalVec(a.q,b.q)||equalVec(a.q,b.q,-1);
+}
+const equalFeatures=(a,b)=>['startAt','peakAt','throughAt','uncertainty','peakAccel','peakRotation','partial','cut'].every(k=>a[k]===b[k]);
+const duration=(end,start)=>fin(end)&&fin(start)?Math.round((end-start)*1000)/1000:null;
 export function createIntentTransport(g,{eligible=()=>true}={}){
  let epoch,scope=null,grip=null,bodyKey=null,hand=null,history,requests,observer,scheduled=false,closed=false;
- const pending=[],stats={returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,reasons:{},last:null};
+ const pending=[],stats={returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,conflicts:{arm:0,racket:0,anchor:0,features:0},reasons:{},last:null};
  // Seal evidence immediately after launch, BEFORE later packets (even at equal clocks).
  function collect(){
   if(!observer)return;
@@ -33,13 +43,15 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
  function flush(){
   collect();
   for(const {e,sealed,f} of pending.splice(0)){
-   if(!sealed){stats.unlinked++;stats.unknown++;stats.last={kind:e.kind,intent:null,reason:'unlinked_return',quality:null};continue;}
-   let r;try{r=evaluateObservedReturn(e,sealed,f);}catch{r={intent:null,reason:'observer_error',quality:null};}
+   if(!sealed){stats.unlinked++;stats.unknown++;stats.last={kind:e.kind,intent:null,reason:'unlinked_return',featureStage:'missing',featureSpanMs:null,peakSpanMs:null,quality:null};continue;}
+   let r;try{r=f?.lost?{intent:null,reason:'conflicting_features_at_decision',quality:null}:evaluateObservedReturn(e,sealed,f);}catch{r={intent:null,reason:'observer_error',quality:null};}
    if(r.intent){stats.known++;if(r.quality?.status==='bracketed'&&r.quality.last!==null)stats.captureBacked++;}
    else stats.unknown++;
    stats.reasons[r.reason]=(stats.reasons[r.reason]??0)+1;
    // Aggregate and timing-only summary. No request/identity/raw camera/quaternion data.
-   stats.last={kind:e.kind,intent:r.intent,reason:r.reason,quality:r.quality?{
+   stats.last={kind:e.kind,intent:r.intent,reason:r.reason,
+    featureStage:!f?'missing':f.lost?'conflict':f.partial?'partial':f.provisional?'provisional':'final',
+    featureSpanMs:duration(f?.throughAt,f?.startAt),peakSpanMs:duration(f?.peakAt,f?.startAt),quality:r.quality?{
     status:r.quality.status,bracketMs:r.quality.bracketMs,exactPeak:r.quality.exactPeak,lastAgeMs:r.quality.lastAgeMs,lastReceiveAgeMs:r.quality.lastReceiveAgeMs}:null};
   }
  }
@@ -70,8 +82,13 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
   // Never interpolate across invalid or reordered evidence.
   if(!fresh(s.t,now)||last&&s.t<last.t){history[name]=[{t:now,received:now,lost:true}];return;}
   if(last&&s.t===last.t){
-   if(name==='anchor')a[a.length-1]=s;
-   else if(s.lost||last.lost)a[a.length-1]={t:s.t,received:now,lost:true};
+   // Exact duplicate: retain first reception. Contradiction: sticky loss,
+   // independent of arrival order. Never let a third copy heal the conflict.
+   if(last.lost)return;
+   if(s.lost||!equalSample(name,last,s)){
+    if(!s.lost)stats.conflicts[name]++;
+    a[a.length-1]={t:s.t,received:now,lost:true};
+   }
    return;
   }
   a.push(s);trim(now);
@@ -119,13 +136,25 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
   const req=requests.get(id);if(!req||!same(req.ticket,scope))return;
   const f=validFeatures(raw),c=clock(d.clock);
   if(!f||!c)return;
-  const startAt=f.start+c.offset,throughAt=f.end+c.offset,peakAt=f.peak===null?null:f.peak+c.offset;
-  if(!fresh(startAt,now)||!fresh(throughAt,now)||throughAt<startAt||throughAt>now+5||f.end-f.start>1200)return;
+  // validFeatures rounds for the old display/trace. Keep the validated
+  // raw event time here: G1 and its first sample can be the EXACT same time.
+  const startAt=raw.start+c.offset,throughAt=raw.end+c.offset,peakAt=raw.peak==null?null:raw.peak+c.offset;
+  if(!fresh(startAt,now)||!fresh(throughAt,now)||throughAt<startAt||throughAt>now+5||raw.end-raw.start>1200||
+     peakAt!==null&&(!fin(peakAt)||peakAt<startAt||peakAt>throughAt))return;
   const previous=req.features.at(-1);
   if(previous&&(throughAt<previous.throughAt||now<previous.received))return;
+  const next={...req.ticket,startAt,peakAt,throughAt,received:now,uncertainty:c.rtt/2,
+   peakAccel:f.peakAccel,peakRotation:f.peakRotation,partial:f.partial,cut:f.cut,provisional:raw.provisional===true};
+  if(previous&&throughAt===previous.throughAt){
+   if(previous.lost)return;
+   if(!equalFeatures(previous,next)){
+    stats.conflicts.features++;
+    req.features[req.features.length-1]={...next,lost:true};
+   }else if(previous.provisional&&!next.provisional)req.features[req.features.length-1]=next;
+   return;
+  }
   if(req.features.length>=MAX_FEATURES)req.features.shift();
-  req.features.push({...req.ticket,startAt,peakAt,throughAt,received:now,uncertainty:c.rtt/2,
-   peakAccel:f.peakAccel,peakRotation:f.peakRotation,partial:f.partial,cut:f.cut});
+  req.features.push(next);
  }
  function ticket(d,i,serial,now,detect){
   if(!matches(d,i,serial)||d.intentGrip!==grip||!validId(d.requestId)||d.intentDetectTimed!==true||!clock(d.clock)||!fresh(detect,now)||detect>now)return null;

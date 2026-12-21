@@ -73,7 +73,12 @@ test('offline replay uses the live phone module on the capture format and links 
 test('phone wiring: hit carries the motion timestamp; features updated before the G1 trigger on the same sample',()=>{
  const src=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
  const on=src.slice(src.indexOf('function onMotion'),src.indexOf('function sendGesture'));
- assert.ok(on.indexOf('strokes.update')<on.indexOf('hit(stats.power,at)'));assert.match(src,/strokes\.tag\(rid\)/);
+ const update=on.indexOf('strokes.update({t:at,timed,');
+ const g1=on.indexOf('hit(stats.power,at,timed)'),g2=on.indexOf('hit(s.power,at,timed)');
+ assert.ok(update>=0&&g1>update&&g2>update);
+ assert.match(src,/strokes\.tag\(rid\)/);
+ assert.match(on,/const at=Number\.isFinite\(e\.timeStamp\)&&e\.timeStamp>0\?e\.timeStamp:performance\.now\(\)/);
+ assert.match(on,/timed=Number\.isFinite\(e\.timeStamp\)&&e\.timeStamp>0&&e\.timeStamp<=performance\.now\(\)\+5&&e\.timeStamp>=performance\.now\(\)-250/);
  // G1 rule itself unchanged: first active sample after quiet.
- assert.match(on,/if\(stats\.quiet\)armed=true;if\(stats\.active&&armed&&neutral\)\{armed=false;hit\(stats\.power,at\);\}/);
+ assert.match(on,/if\(stats\.quiet\)armed=true;if\(stats\.active&&armed&&neutral\)\{armed=false;hit\(stats\.power,at,timed\);\}/);
 });

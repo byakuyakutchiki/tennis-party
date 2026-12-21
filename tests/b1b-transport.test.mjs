@@ -153,3 +153,79 @@ test('B1b.2 six bounded true frames fit existing HTTP limit; wrong PC admin is r
   assert.equal((await b.post('/api/body',payload)).status,200);
  }finally{await b.close();}
 });
+test('B1b.3 Codex conflict at equal camera time is unknown in both orders; exact duplicate stays valid',async()=>{
+ for(const offsets of [[0,.8],[.8,0],[0,0]]){
+  const b=await bench();try{
+   b.time(860);await b.arm(860);await b.pose(860);
+   for(const t of [890,920,950,980]){
+    b.time(t);await b.pose(t);
+    const z=(980-t)*.003+(t===980?offsets[0]:0);
+    assert.equal((await b.arm(t,'capture',{wrist:[.45,1.1,z],elbow:[.45,.88,z+.19]})).status,200);
+   }
+   assert.equal((await b.arm(980,'capture',{wrist:[.45,1.1,offsets[1]],elbow:[.45,.88,offsets[1]+.19]})).status,200);
+   b.ball();b.time(1000);
+   assert.equal((await b.phone('/api/swing',{requestId:rid,at:1000,clock,intentFeatures:{...b.feature(),start:890}})).reason,'return');
+   const s=b.app.intentStats();
+   if(offsets[0]===offsets[1]){assert.equal(s.last.intent,'drive');assert.equal(s.known,1);assert.equal(s.conflicts.arm,0);}
+   else{assert.equal(s.last.intent,null);assert.equal(s.unknown,1);assert.equal(s.captureBacked,0);assert.equal(s.conflicts.arm,1);}
+  }finally{await b.close();}
+ }
+});
+test('B1b.3 same raw G1 timestamp is not rounded before the causal check',async()=>{
+ const b=await bench();try{
+  await b.setup();b.ball();b.time(1001);
+  const at=1000.04;
+  assert.equal((await b.phone('/api/swing',{requestId:rid,at,clock,intentFeatures:{...b.feature(at),provisional:true}})).reason,'return');
+  const s=b.app.intentStats();assert.equal(s.last.intent,'drive');assert.equal(s.last.featureStage,'provisional');assert.equal(s.last.featureSpanMs,100.04);
+ }finally{await b.close();}
+});
+test('B1b.3 first G1 sample explicitly says too early; no fabricated peak or completed stroke',async()=>{
+ const b=await bench();try{
+  await b.setup();b.ball();b.time(1001);
+  const at=1000.04;
+  assert.equal((await b.phone('/api/swing',{requestId:rid,at,clock,intentFeatures:{...b.feature(at,at),start:at,provisional:true}})).reason,'return');
+  const s=b.app.intentStats();assert.equal(s.last.intent,null);assert.equal(s.last.reason,'too_early_for_geometry');assert.equal(s.last.featureStage,'provisional');assert.equal(s.last.featureSpanMs,0);
+ }finally{await b.close();}
+});
+test('B1b.3 phone orientation conflict is sticky in either order; quaternion sign is not a conflict',async()=>{
+ const q2=[0,0,0,1];
+ for(const pair of [[q,q2],[q2,q],[q,q.map(x=>-x)]]){
+  const b=await bench(false),tr=createIntentTransport(b.app.g);
+  try{
+   await b.setup();b.ball();b.time(1000);
+   const meta=()=>({intentEpoch:tr.meta().epoch,intentGrip:1,clock,intentTimed:true,intentDetectTimed:true});
+   const push=(t,orientation)=>tr.pose({...meta(),grip:1,intentAt:t},0,1,t,orientation);
+   for(const t of [900,940,980]){
+    b.app.g.body.at=t; // replay server body update alongside the isolated transport
+    push(t,t===980?pair[0]:q);
+    const z=-4*(t-980)/1000;
+    tr.body({...meta(),intentBodyKey:bodyKey,hand:'right',intentArm:[{t,source:'capture',uncertainty:2,wrist:[.45,1.1,z],elbow:[.45,.88,z+.12]}]},t);
+   }
+   push(980,pair[1]);push(980,pair[0]);
+   const ticket=tr.ticket({...meta(),requestId:rid,intentFeatures:b.feature()},0,1,1000,1000);
+   assert.equal(swingResult(b.app.g,0,1000,0,.5,ticket).reason,'return');tr.schedule();
+   const s=tr.stats();
+   if(pair[1]===q2||pair[0]===q2){assert.equal(s.last.intent,null);assert.equal(s.conflicts.racket,1);}
+   else{assert.equal(s.last.intent,'drive');assert.equal(s.conflicts.racket,0);}
+  }finally{tr.close();await b.close();}
+ }
+});
+test('B1b.3 equal-time conflicting previews cannot be fixed by another same-time packet; later arrival cannot rewrite decision',async()=>{
+ const b=await bench(false),tr=createIntentTransport(b.app.g);
+ try{
+  await b.setup();b.ball();b.time(1000);
+  const scope=()=>({intentEpoch:tr.meta().epoch,intentGrip:1,clock,intentTimed:true,intentDetectTimed:true});
+  for(const t of [900,940,980]){
+   tr.pose({...scope(),grip:1,intentAt:t},0,1,t,q);
+   const z=-4*(t-980)/1000;
+   tr.body({...scope(),intentBodyKey:bodyKey,hand:'right',intentArm:[{t,source:'capture',uncertainty:2,wrist:[.45,1.1,z],elbow:[.45,.88,z+.12]}]},t);
+  }
+  const f={...b.feature(),provisional:true};
+  const ticket=tr.ticket({...scope(),requestId:rid,intentFeatures:f},0,1,1000,1000);
+  assert.ok(ticket);
+  for(const feature of [{...f,peakAccel:50},f])tr.ingest({...scope(),requestId:rid,features:feature},0,1,1000);
+  assert.equal(swingResult(b.app.g,0,1000,0,.5,ticket).reason,'return');tr.schedule();
+  const s=tr.stats();assert.equal(s.last.intent,null);assert.equal(s.last.featureStage,'conflict');assert.equal(s.conflicts.features,1);
+  tr.ingest({...scope(),requestId:rid,features:{...f,end:1005}},0,1,1005);assert.deepEqual(tr.stats(),s);
+ }finally{tr.close();await b.close();}
+});
