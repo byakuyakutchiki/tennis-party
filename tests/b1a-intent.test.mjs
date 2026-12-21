@@ -133,3 +133,52 @@ test('B1a running forward while holding the racket still is not a drive; camera 
  noCamClock.history.arm=noCamClock.history.arm.map(s=>({...s,timed:false}));
  assert.equal(inferReturnIntent(noCamClock).intent,null);
 });
+
+const arrivalOrders=[[2,5,8],[2,8,5],[5,2,8],[5,8,2],[8,2,5],[8,5,2]];
+const stagger=(f,delays)=>['arm','racket','anchor'].forEach((key,i)=>{
+ f.history[key]=f.history[key].map(s=>({...s,received:s.t+delays[i]}));
+});
+test('B1a.1 final racket reversal cannot masquerade as average forward drive',()=>{
+ for(const slot of [0,1]) for(const hand of ['right','left']) for(const flip of [false,true]){
+  for(const progress of [[0,.11,.22,.19,.16],[0,.04,.08,.23,.16]])for(const delays of arrivalOrders){
+   const f=fixture('drive',{slot,hand,flip}),dir=slot===0?1:-1;
+   const start=f.history.arm.find(s=>s.t===960);
+   const shift=(v,z)=>[v[0],v[1],v[2]-dir*z];
+   // Codex 0165-X: both 40ms halves still average forward +4m/s.
+   f.history.arm=f.history.arm.filter(s=>s.t<960).concat(progress.map((z,i)=>({
+    ...start,t:960+i*10,received:970+i*10,wrist:shift(start.wrist,z),elbow:shift(start.elbow,z),
+   })));
+   stagger(f,delays);
+   const r=inferReturnIntent(f);
+   assert.equal(r.intent,null,JSON.stringify({slot,hand,flip,progress,delays,r}));
+   assert.equal(r.reason,'terminal_reversal');
+   assert.ok(r.metrics.terminalForward<-.6);
+  }
+ }
+});
+test('B1a.1 malformed received loss is not silently discarded; future loss cannot rewrite decision',()=>{
+ for(const stream of ['arm','racket','anchor']){
+  for(const marker of [{lost:true,received:975},{lost:true,t:970},{lost:true,t:970,received:900}]){
+   const f=fixture('drive');f.history[stream].splice(4,0,marker);
+   assert.equal(inferReturnIntent(f).reason,'invalid_history',stream);
+  }
+  const f=fixture('drive'),before=inferReturnIntent(f);
+  f.history[stream].splice(4,0,{lost:true,received:1030});
+  assert.deepEqual(inferReturnIntent(f),before,stream);
+ }
+});
+test('B1a.1 nominal angle boundaries tolerate arithmetic roundoff, not a physical widening',()=>{
+ for(const slot of [0,1]) for(const hand of ['right','left']) for(const flip of [false,true]){
+  for(const [kind,boundary,expected] of [['drive',20,'drive'],['drive',-20,'drive'],['lob',30,'lob'],['smash',-30,'smash'],
+    ['drive',20.1,null],['drive',-20.1,null],['lob',29.9,null],['smash',-29.9,null]])for(const delays of arrivalOrders){
+   const f=fixture(kind,{slot,hand,flip}),dir=slot===0?1:-1,vy=4*Math.tan(boundary*Math.PI/180);
+   const end=f.history.arm.at(-1);
+   f.history.arm=f.history.arm.map(s=>{const dt=(s.t-1000)/1000;
+    const shift=v=>[v[0],v[1]+vy*dt,v[2]-dir*4*dt];
+    return {...s,wrist:shift(end.wrist),elbow:shift(end.elbow)};});
+   stagger(f,delays);
+   const r=inferReturnIntent(f);
+   assert.equal(r.intent,expected,JSON.stringify({slot,hand,flip,boundary,delays,r}));
+  }
+ }
+});

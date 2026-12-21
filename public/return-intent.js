@@ -1,4 +1,4 @@
-// B1a — pure, passive candidate recognizer. Not imported by the game.
+// B1a.1 — pure, passive candidate recognizer. Not imported by the game.
 // No recording, no transport, no score or launch side effects. Thresholds
 // below are hypotheses to validate on replay, NOT human recognition rates.
 // Uses the same wrist/elbow + phone quaternion + anchor geometry as rendering.
@@ -10,6 +10,7 @@ export const INTENT_LIMITS = Object.freeze({
   windowMs:80, minWindowMs:40, minSpeed:1.5, maxSpeed:45, minForward:.6,
   minNormalForward:.3, minIncomingAlignment:.2,
   loftAngle:30, flatAngle:20, loftNormal:.18, flatNormal:.4,
+  terminalWindowMs:40, terminalMinMs:8, terminalRecede:.6, angleRoundoff:1e-8,
   smashNormal:-.15, smashHeadM:1.8, smashBallM:2.2,
 });
 const L=INTENT_LIMITS, fin=Number.isFinite, clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -35,7 +36,14 @@ const unknown=(reason,metrics=null,powerCandidate=null)=>({intent:null,reason,me
 // here finite, causal reception is mandatory for ALL THREE sources.
 function observedSegment(list,at,ref,valid){
  if(!Array.isArray(list)||list.length>256)return null;
- const known=list.filter(s=>s&&fin(s.t)&&fin(s.received)&&s.t<=at&&s.received<=at&&s.t<=s.received+L.maxClockMs);
+ // Never discard an undated loss (or unusable timestamp) then bridge it.
+ // A packet known to arrive later cannot affect an earlier decision.
+ const known=[];
+ for(const s of list){
+   if(s&&fin(s.received)&&s.received>at)continue;
+   if(!s||!fin(s.t)||!fin(s.received)||s.t>s.received+L.maxClockMs)return null;
+   if(s.t<=at)known.push(s);
+ }
  if(known.some((s,i)=>i>0&&s.t<=known[i-1].t))return null;
  let lo=-Infinity,hi=Infinity;
  for(const s of known)if(s.lost===true||!valid(s)){
@@ -102,12 +110,13 @@ export function inferReturnIntent(input){
  if(maxU(arm,CONTACT_DEFAULTS.armLink)+maxU(racket,CONTACT_DEFAULTS.racketLink)>L.maxClockMs)
    return unknown('combined_clock_uncertainty',null,powerCandidate);
  const times=[from,from+span/2,peakAt];
- const sample=(anchors)=>times.map(t=>racketAt(t,{arm,racket,anchor:anchors,side:dir,now:at,
+ const sample=(anchors,ts=times)=>ts.map(t=>racketAt(t,{arm,racket,anchor:anchors,side:dir,now:at,
     params:{...CONTACT_DEFAULTS,clockMax:L.maxClockMs}}));
  const samples=sample(anchor);
  // Same geometry in the body-relative frame. Locomotion alone must never
  // be labeled as a swing, even when the real head travels across the court.
- const relative=sample(anchor.map(s=>({...s,a:[0,0,0]})));
+ const relativeAnchor=anchor.map(s=>({...s,a:[0,0,0]}));
+ const relative=sample(relativeAnchor);
  if([...samples,...relative].some(s=>s.missing||!s.geo||!vec3(s.geo.head,60)||!vec3(s.geo.v,1.1)))
    return unknown('geometry_not_observed',null,powerCandidate);
  const [a,b,c]=samples.map(s=>s.geo);
@@ -126,13 +135,31 @@ export function inferReturnIntent(input){
    halfSlopes:[m0.slope,m1.slope],relativeSpeeds:[r0.speed,r1.speed],relativeSlopes:[r0.slope,r1.slope]};
  if([m,m0,m1,r0,r1].some(q=>q.speed<L.minSpeed||q.speed>L.maxSpeed||q.forward<L.minForward))
    return unknown('insufficient_or_receding_motion',metrics,powerCandidate);
+ // The two broad averages may hide a reversal just before the peak.
+ // Inspect the short intervals ending at peak, anchored on available source
+ // timestamps. Do not invent extra camera frames or claim contact-time speed.
+ // The lower bound (8ms) avoids magnifying near-coincident sample times.
+ const terminalTimes=[...new Set([...arm,...racket,...anchor].map(s=>s.t)
+    .filter(t=>t>=from&&peakAt-t>=L.terminalMinMs&&peakAt-t<=L.terminalWindowMs))].sort((a,b)=>a-b);
+ if(!terminalTimes.length)return unknown('terminal_geometry_unavailable',metrics,powerCandidate);
+ const terminal=sample(anchor,terminalTimes),terminalRelative=sample(relativeAnchor,terminalTimes);
+ if([...terminal,...terminalRelative].some(s=>s.missing||!s.geo||!vec3(s.geo.head,60)))
+   return unknown('terminal_geometry_unavailable',metrics,powerCandidate);
+ const terminalMotion=(ss,end)=>ss.map((s,i)=>angles(speed(s.geo.head,end.head,peakAt-terminalTimes[i]),dir));
+ const tm=terminalMotion(terminal,c),tr=terminalMotion(terminalRelative,rc);
+ Object.assign(metrics,{terminalForward:Math.min(...tm.map(q=>q.forward)),
+   terminalRelativeForward:Math.min(...tr.map(q=>q.forward)),terminalWindowsMs:terminalTimes.map(t=>peakAt-t)});
+ if([...tm,...tr].some(q=>q.forward<=-L.terminalRecede))
+   return unknown('terminal_reversal',metrics,powerCandidate);
+ if([...tm,...tr].some(q=>q.speed>L.maxSpeed))
+   return unknown('terminal_motion_implausible',metrics,powerCandidate);
  if(metrics.normalForward<L.minNormalForward||metrics.incomingAlignment<L.minIncomingAlignment)
    return unknown('face_tangent_or_away',metrics,powerCandidate);
- if([m0,m1,r0,r1].every(q=>q.slope>=L.loftAngle)&&metrics.normalUp>=L.loftNormal)
+ if([m0,m1,r0,r1].every(q=>q.slope>=L.loftAngle-L.angleRoundoff)&&metrics.normalUp>=L.loftNormal)
    return {intent:'lob',reason:'rising_open_face',metrics,powerCandidate};
- if([m0,m1,r0,r1].every(q=>Math.abs(q.slope)<=L.flatAngle)&&Math.abs(metrics.normalUp)<=L.flatNormal)
+ if([m0,m1,r0,r1].every(q=>Math.abs(q.slope)<=L.flatAngle+L.angleRoundoff)&&Math.abs(metrics.normalUp)<=L.flatNormal)
    return {intent:'drive',reason:'forward_near_flat',metrics,powerCandidate};
- if([m0,m1,r0,r1].every(q=>q.slope<=-L.loftAngle)&&metrics.normalUp<=L.smashNormal&&
+ if([m0,m1,r0,r1].every(q=>q.slope<=-L.loftAngle+L.angleRoundoff)&&metrics.normalUp<=L.smashNormal&&
     c.head[1]>=L.smashHeadM&&ball.z/UNITS_PER_M>=L.smashBallM)
    return {intent:'smash',reason:'high_descending_closed_face',metrics,powerCandidate};
  return unknown('ambiguous_motion_or_face',metrics,powerCandidate);
