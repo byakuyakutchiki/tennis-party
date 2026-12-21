@@ -55,11 +55,11 @@ test('P1.9 impact visible : la balle touche le centre du tamis dessiné, sans sa
   let jump=0;for(let k=1;k<f.length;k++)jump=Math.max(jump,dist(f[k].p,f[k-1].p));
   console.log('[P1.9 impact] écart avant frappe '+(dist(before.at(-1).p,before.at(-1).head)*100).toFixed(0)+' cm · contact '+(dist(contact[0].p,contact[0].head)*1000).toFixed(3)+' mm · plus grand pas entre deux images '+(jump*100).toFixed(1)+' cm');
   assert.ok(jump<.3,'aucun saut de plus de 30 cm entre deux images (144 Hz) : '+jump);
-  // P1.9b : la balle reste écrasée sur le cordage ~50 ms (3 images à 60 Hz), toujours au centre du tamis dessiné.
+  // P1.9b : la balle reste écrasée sur le cordage ~70 ms (4 images à 60 Hz), toujours au centre du tamis dessiné.
   const dwell=f.filter(x=>x.hit==='dwell');assert.ok(dwell.length>=5,'balle tenue sur le cordage : '+dwell.length+' images à 144 Hz');
   for(const x of dwell)assert.ok(dist(x.p,x.head)<1e-9,'tenue au centre du tamis');
-  // Après l'impact (70 + 50 + 150 ms), chaque image est identique AU BIT à la référence sans impact (mêmes instants).
-  let same=0;for(let k=0;k<f.length;k++)if(f[k].now>=1100+70+50+150+1){assert.equal(f[k].now,ref[k].now);assert.deepEqual(f[k].p,ref[k].p,'trajectoire vraie retrouvée');assert.equal(f[k].hit,undefined);same++;}
+  // Après l'impact (70 + 70 + 150 ms), chaque image est identique AU BIT à la référence sans impact (mêmes instants).
+  let same=0;for(let k=0;k<f.length;k++)if(f[k].now>=1100+70+70+150+1){assert.equal(f[k].now,ref[k].now);assert.deepEqual(f[k].p,ref[k].p,'trajectoire vraie retrouvée');assert.equal(f[k].hit,undefined);same++;}
   assert.ok(same>20,'images comparées : '+same);
   // Avant le coup, rien ne change non plus.
   for(let k=0;k<f.length;k++)if(f[k].now<1100)assert.deepEqual(f[k].p,ref[k].p);
@@ -100,4 +100,35 @@ test('P1.9c frappe gardée : une balle hors de portée reste manquée ; rien ne 
   assert.equal(r.reason,'held');assert.equal(hitAt,null,'pas de frappe hors de portée');assert.equal(g.held[i],null);assert.equal(g.inputs[i].reason,'too_far');}
  const g=game(0);g.ball={...heldBall(g,0),x:roomLine(g,0)+ROOM_EARLY_REACH+60,y:g.paddles[0],z:50,vx:-440,vy:0,vz:0,bounces:1,hitter:1};
  assert.equal(swingResult(g,0,2000).reason,'held');assert.ok(!('held' in snapshot(g)),'non publié');reset(g);assert.deepEqual(g.held,[null,null]);
+});
+
+// P1.9d — beauté et lisibilité de la trajectoire (Ludovic, 21/12 : « fluidité, beauté de la trajectoire, rebond, impact ») : vue du
+// match en direct seulement (ballAge donné) ; la vue sans ballAge et l'image exacte restent identiques (parité A0 inchangée).
+function shot(c,ball,{live=true,phase='playing'}={}){const {before}=states();c.render({...before,phase,ball:{...before.ball,...ball}},{pose:idlePose(Infinity,0,'right'),tracking:true,now:1000,...(live?{ballAge:0}:{})});return c.lastDraw();}
+test('P1.9d ombre : elle dit la hauteur (plus large quand la balle monte), seulement en direct',()=>{
+ globalThis.devicePixelRatio=1;try{
+  const low=shot(court(),{z:6}),high=shot(court(),{z:100});
+  assert.ok(high.shadow.radius>low.shadow.radius*1.4,'ombre plus large en hauteur : '+low.shadow.radius+' → '+high.shadow.radius);
+  assert.ok(Math.abs(high.shadow.height-(100/40-high.ball.radius))<1e-9);
+  assert.equal(shot(court(),{z:100},{live:false}).shadow,undefined,'vue sans ballAge inchangée');
+ }finally{delete globalThis.devicePixelRatio;}
+});
+test('P1.9d rebond et flou : la balle s’écrase un peu au sol ; une balle rapide s’allonge dans sa course (≤ 1,5), une lente non',()=>{
+ globalThis.devicePixelRatio=1;try{
+  assert.equal(shot(court(),{z:0,vz:-200}).ball.shape,'ground');
+  const fast=shot(court(),{z:50,vx:-600,vz:0}).ball;assert.equal(fast.shape,'stretch');assert.ok(fast.stretch>1.3&&fast.stretch<=1.5,String(fast.stretch));
+  assert.equal(shot(court(),{z:50,vx:-10,vy:0,vz:0}).ball.shape,undefined,'lente : ronde');
+  assert.equal(shot(court(),{z:0,vz:-200},{live:false}).ball.shape,undefined,'vue sans ballAge inchangée');
+  const far=shot(court(),{z:50,vx:-600,vz:0});assert.deepEqual(far.ball.p,shot(court(),{z:50,vx:-600,vz:0},{live:false}).ball.p,'le centre dessiné ne bouge pas');
+ }finally{delete globalThis.devicePixelRatio;}
+});
+test('P1.9d impact : la raquette cède de 3 cm au plus dans le sens de la balle puis revient ; la balle reste au centre du tamis',()=>{
+ globalThis.devicePixelRatio=1;try{
+  const f=play(court()),ref=play(court(),{stroke:false}),t0=f.find(x=>x.now>=1100).now;let max=0;// t0 : image où le coup est vu
+  for(let k=0;k<f.length;k++){const d=dist(f[k].head,ref[k].head),a=f[k].now-t0-70;
+   if(a<0||a>=120)assert.ok(d<1e-12,'raquette au repos hors recul');else max=Math.max(max,d);}
+  assert.ok(max>.02&&max<=.03+1e-9,'recul max '+(max*100).toFixed(1)+' cm');
+  for(const x of f.filter(x=>x.hit==='dwell'||x.hit==='contact'))assert.ok(dist(x.p,x.head)<1e-9);
+  console.log('[P1.9d] recul max de la raquette '+(max*100).toFixed(2)+' cm');
+ }finally{delete globalThis.devicePixelRatio;}
 });

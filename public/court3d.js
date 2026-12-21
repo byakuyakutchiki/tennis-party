@@ -5,8 +5,10 @@ import {flight,glide} from './ball-physics.js';
 import {windowBounds,strikeWindow} from './strike-window.js';
 const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],X=[1,0,0],Y=[0,1,0],Z=[0,0,1];
 // P1.9 impact visible: the ball meets the strings in HIT_IN ms, stays flattened on them DWELL_MS (3 images at 60 Hz), FIBRES felt
-// fibres come off for FIBRE_MS, then it rejoins its true path in HIT_OUT ms.
-const HIT_IN=70,DWELL_MS=50,HIT_OUT=150,FIBRE_MS=160,FIBRES=6,ease=x=>{const t=Math.min(1,Math.max(0,x));return t*t*(3-2*t);};
+// fibres come off for FIBRE_MS, then it rejoins its true path in HIT_OUT ms. P1.9d: DWELL_MS 50 → 70 (4 images at 60 Hz) and the
+// racket gives way RECOIL_M along the ball's travel, back in RECOIL_MS. Live match view only (ballAge given, not exact).
+const hex=c=>[1,3,5].map(k=>parseInt(c.slice(k,k+2),16)),mix=(a,b,t)=>'#'+hex(a).map((v,k)=>Math.round(v+(hex(b)[k]-v)*t).toString(16).padStart(2,'0')).join('');
+const HIT_IN=70,DWELL_MS=70,HIT_OUT=150,FIBRE_MS=160,FIBRES=6,RECOIL_MS=120,RECOIL_M=.03,ease=x=>{const t=Math.min(1,Math.max(0,x));return t*t*(3-2*t);};
 const matMul=(a,b)=>Array.from({length:16},(_,i)=>{const c=i>>2,r=i%4;return [0,1,2,3].reduce((s,k)=>s+a[k*4+r]*b[c*4+k],0);});
 export function perspective(fov,aspect,n,f){const s=1/Math.tan(fov/2);return [s/aspect,0,0,0,0,s,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0];}
 export function lookAt(eye,target){const z=unit(sub(eye,target)),x=unit(cross(Y,z)),y=cross(z,x);return [x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];}
@@ -93,7 +95,7 @@ export function createCourtRenderer(canvas){
  const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null,impacts=0;
  // exact (P1.6.4): the state is already AT the instant to show (delayed common view) — no extrapolation at all.
 // lastDraw: the human racket and the ball exactly as handed to drawRacket / the sphere (read back to check an impact).
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};const live=Number.isFinite(ballAge)&&!exact;
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
@@ -107,7 +109,10 @@ export function createCourtRenderer(canvas){
     const style={shirt:isHuman?'#17647b':'#b75d3e',skin:isHuman?'#a77555':'#d9ad88'};
     if(player.skin&&!(isHuman&&compact))renderSkin(world,style,vp,eye);
     const j=player.hand==='left'?15:16;
-    if(player.racket&&world[j]&&world[j-2]){drawRacket(r,world[j],world[j-2],s,state.poses?.[i]?.angle??0,style.skin,false,isHuman?racket:null);if(isHuman)lastDraw.racket={wrist:world[j],elbow:world[j-2],side:s,angle:state.poses?.[i]?.angle??0,orient:racket};}
+    if(player.racket&&world[j]&&world[j-2]){let wr=world[j],el=world[j-2];
+     // P1.9d: the racket gives way under the ball (a few cm along its travel) and comes back — the ball's weight on the strings.
+     if(isHuman&&live&&hitFx?.n){const a=now-hitFx.t0-HIT_IN;if(a>=0&&a<RECOIL_MS){const o=mul(hitFx.n,RECOIL_M*Math.sin(Math.PI*a/RECOIL_MS));wr=add(wr,o);el=add(el,o);}}
+     drawRacket(r,wr,el,s,state.poses?.[i]?.angle??0,style.skin,false,isHuman?racket:null);if(isHuman)lastDraw.racket={wrist:wr,elbow:el,side:s,angle:state.poses?.[i]?.angle??0,orient:racket};}
     if(player.diagnostic)diagnostic=Object.fromEntries(Object.entries(world).map(([k,p])=>[k,projectPoint(p,vp)]));
    }
   }
@@ -123,7 +128,7 @@ export function createCourtRenderer(canvas){
    // from the strings and rejoins its true path (HIT_OUT). Drawing only: the server, its engine and the judge never see it.
    const hs=state.strokes?.[human],rk=lastDraw.racket,geo=rk?racketGeometry(rk.wrist,rk.elbow,rk.side,rk.angle,rk.orient):null;
    if(hitSeq===undefined)hitSeq=hs?.seq??null;
-   else if(hs&&hs.seq!==hitSeq){hitSeq=hs.seq;hitFx=!exact&&geo&&prevBall&&['serve','return'].includes(hs.kind)?{t0:now,from:prevBall.p,v:prevBall.v,offset:null,shown:false}:null;}
+   else if(hs&&hs.seq!==hitSeq){hitSeq=hs.seq;hitFx=!exact&&geo&&prevBall&&['serve','return'].includes(hs.kind)?{t0:now,from:prevBall.p,v:prevBall.v,n:unit(prevBall.v,mul(geo.v,-1)),offset:null,shown:false}:null;}
    const pTrue=p;
    if(hitFx){const age=now-hitFx.t0;
     if(exact||!geo||age<0||age>HIT_IN+DWELL_MS+HIT_OUT)hitFx=null;
@@ -135,7 +140,16 @@ export function createCourtRenderer(canvas){
      for(let j=0;j<FIBRES;j++){const a=j/FIBRES*2*Math.PI+.7,d=add(mul(geo.u,Math.cos(a)),add(mul(geo.axis,Math.sin(a)),mul(geo.v,.6))),rad=.012*(1-k);
       r.ellipsoid(add(geo.head,mul(d,.05+.22*Math.sqrt(k))),[rad,rad,rad],'#e6ebcf');}}}
    if(!hitFx)prevBall={p:pTrue,v:state.phase==='playing'?[(b.vy??0)/40,(b.vz??0)/40,-(b.vx??0)/40]:[0,0,0]};
-   r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');if(squash)r.ellipsoid(p,[R*1.22,R*1.22,R*.62],'#d2f53d',[squash.u,squash.axis,squash.v]);else r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R,...(hit?{hit}:{})};}
+   // P1.9d (live match view only): the shadow tells the height — tight and dark on the ground, wider and paler up to 3 m; the ball
+   // flattens a little against the court at a bounce; a fast ball is drawn slightly drawn out along its travel (camera motion blur).
+   let shape=squash?'strings':null,stretch=1;
+   if(live){const h=Math.max(0,p[1]-R),f=Math.min(1,h/3),sr=R*1.2*(1+.9*f);r.ellipsoid([p[0],.027,p[2]],[sr,.01,sr],mix('#1f4f57','#297886',.65*f));lastDraw.shadow={radius:sr,height:h};}
+   else r.ellipsoid([p[0],.027,p[2]],[R*1.2,.01,R*1.2],'#294e49');
+   if(squash)r.ellipsoid(p,[R*1.22,R*1.22,R*.62],'#d2f53d',[squash.u,squash.axis,squash.v]);
+   else if(live&&state.phase==='playing'&&!hit&&p[1]<=R*1.02){shape='ground';r.ellipsoid([p[0],R*.8,p[2]],[R*1.15,R*.8,R*1.15],'#d2f53d');}
+   else if(live&&state.phase==='playing'&&!hit){const v=[(b.vy??0)/40,(b.vz??0)/40,-(b.vx??0)/40];stretch=1+Math.min(.5,Math.hypot(...v)*.03);
+    if(stretch>1.02){const d=unit(v),u=unit(cross(d,[0,1,0]),[1,0,0]);shape='stretch';r.ellipsoid(p,[R,R,R*stretch],'#d2f53d',[u,cross(u,d),d]);}else{stretch=1;r.ellipsoid(p,[R,R,R],'#d2f53d');}}
+   else r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R,...(hit?{hit}:{}),...(shape?{shape,stretch}:{})};}
   return diagnostic;
  }
  return {render,lastDraw:()=>lastDraw,impacts:()=>impacts};
