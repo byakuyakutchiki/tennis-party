@@ -69,11 +69,10 @@ test('Intensité (loi) : douce 11 m/s, haute et courte ; forte 22 m/s, tendue et
 });
 function game(i,exp){const g=newGame();if(exp)g.exp={intensity:true};g.mode='solo';g.players=['A','B'];g.aiSlot=1-i;setPlacement(g,'room');resetGame(g);bodyPosition(g,0,2000,{depth:1});g.phase='playing';return g;}
 const incoming=(g,i)=>{const dir=i===0?1:-1;g.ball={...heldBall(g,i),x:roomLine(g,i),z:50,vx:-dir*440,vy:0,vz:0,bounces:1,hitter:1-i};};
-test('Intensité (moteur) : option coupée = loi historique à l’identique ; option active = loi d’intensité pour le renvoi humain ; IA, service, entraînement inchangés ; la remise à zéro garde l’option',()=>{
+test('Intensité (moteur) : option coupée = historique ; option active SANS rapport de raquette (renvoi direct) = historique aussi (0181-G) ; IA, service, entraînement inchangés ; la remise à zéro garde l’option',()=>{
  for(const i of [0,1]){
   const off=game(i,false),ref=game(i,false);incoming(off,i);incoming(ref,i);assert.equal(swingResult(off,i,2000,.2,.7).reason,'return');launchRoom(ref,i,.2,.7,'return');assert.deepEqual(off.ball,ref.ball,'historique exact');
-  const on=game(i,true);incoming(on,i);const b={...on.ball};assert.equal(swingResult(on,i,2000,.2,.7).reason,'return');
-  const v=solveIntensityReturn(b,i,{aim:.2,power:.7});assert.deepEqual(on.ball,{x:b.x,y:b.y,z:b.z,...v,bounces:0,hitter:i});
+  const on=game(i,true);incoming(on,i);assert.equal(swingResult(on,i,2000,.2,.7).reason,'return');assert.deepEqual(on.ball,ref.ball,'renvoi direct, aucune mesure de raquette : trajectoire historique au bit');
   const ai=game(i,true),air=game(i,false);for(const g of [ai,air]){const dir=i===0?1:-1;g.ball={...heldBall(g,1-i),x:roomLine(g,1-i),z:50,vx:dir*440,vy:0,vz:0,bounces:1,hitter:i};swingResult(g,1-i,2000,.1,.36);}
   const {exp,...aiState}=ai;assert.deepEqual(aiState,air,'IA inchangée');
   const sv=game(i,true),svr=game(i,false);for(const g of [sv,svr]){g.phase='ready';g.serve=i;swingResult(g,i,2000,0,.5);}const {exp:e2,...svState}=sv;assert.deepEqual(svState,svr,'service inchangé');
@@ -90,12 +89,12 @@ async function heldWith(headSpeed,extra,{kind='peak',training=false,passage=fals
   if(headSpeed!==null){b.time(1030);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1010,headSpeed,{reason:kind}),clock})).reason,'admis');assert.ok(b.app.g.held[0],'reçu AVANT le départ');}
   for(let n=1;n<=12&&!b.app.g.strokes[0];n++){b.time(1030+n*25);await b.arm(1030+n*25);b.app.tick();}
   if(passage)return b.app.g.held[0]===null?'oubliée':'?';assert.equal(b.app.g.strokes[0]?.kind,'return');return Math.abs(b.app.g.ball.vx)/UNITS_PER_M;}finally{await b.close();}}
-test('Intensité (vraies routes) : même frappe gardée, raquette douce → balle lente, raquette forte → balle rapide ; sans option ou sans rapport → loi historique',async()=>{
+test('Intensité (vraies routes) : même frappe gardée, raquette douce → balle lente, raquette forte → balle rapide ; sans option, sans rapport, timeout ou entraînement → loi historique',async()=>{
  const soft=await heldWith(2,{expIntensity:true}),hard=await heldWith(11,{expIntensity:true});
  assert.ok(Math.abs(soft-INTENSITY_LAW.minSpeed)<1e-9&&Math.abs(hard-INTENSITY_LAW.maxSpeed)<1e-9,soft+' / '+hard);
  const off=await heldWith(11,{}),noReport=await heldWith(null,{expIntensity:true});
- assert.ok(Math.abs(off-(425+.5*145)/UNITS_PER_M)<1e-9,'option coupée : historique');assert.equal(noReport,INTENSITY_LAW.minSpeed+.5*(INTENSITY_LAW.maxSpeed-INTENSITY_LAW.minSpeed),'sans rapport : puissance G1 (0,5) exactement');
- const timeout=await heldWith(11,{expIntensity:true},{kind:'timeout'});assert.equal(timeout,noReport,'un rapport « timeout » ne change pas la puissance');
+ assert.ok(Math.abs(off-(425+.5*145)/UNITS_PER_M)<1e-9,'option coupée : historique');assert.equal(noReport,off,'sans rapport de raquette : trajectoire HISTORIQUE (0181-G), jamais une balle plus rapide sans mesure');
+ const timeout=await heldWith(11,{expIntensity:true},{kind:'timeout'});assert.equal(timeout,off,'un rapport « timeout » : historique');
  const training=await heldWith(11,{expIntensity:true},{training:true});assert.equal(training,(425+.5*145)/UNITS_PER_M,'entraînement : loi et puissance historiques');
  console.log('[intensité] frappe gardée : raquette douce → '+soft+' m/s · forte → '+hard+' m/s · option coupée → '+off.toFixed(2)+' m/s');
 });
