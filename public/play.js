@@ -61,7 +61,7 @@ const view=createViewTrack();let pendingArm=[],viewFrames=[];
 const contactD=()=>state?.training?.contact&&room()&&compact()?state.training.contact.D:null;
 // Read-only view for the synthetic browser check (displayed ball per frame, counters). Nothing is sent or stored.
 globalThis.tennisView=()=>{const sn=serverNow();let racket=null;if(sn!==null){const T=sn-(contactD()??0),w=hands.sample(T,{maxGap:STRING_GAP_MS}),q=racketSample(rackets,T,{maxGap:STRING_RACKET_AGE_MS});if(w&&q){const g=racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),0,racketAxes(q.q,side()));racket={head:g.head,normal:g.v};}}
- return {matchImpacts:renderer?.impacts?.()??0,frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
+ return {matchImpacts:renderer?.impacts?.()??{drawn:0,missed:0},frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
 // P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
 // nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
 const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;

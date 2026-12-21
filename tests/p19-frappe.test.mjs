@@ -74,11 +74,11 @@ test('P1.9 impact visible : rien à l’ouverture de page sur un coup déjà jou
 });
 
 test('P1.9b impact réaliste : un impact compté par frappe acceptée ; « pok » sur la TV à l’image du contact ; vibration courte du téléphone ; plus d’anneau lumineux',()=>{
- globalThis.devicePixelRatio=1;try{const c=court();play(c);assert.equal(c.impacts(),1);const n=court();play(n,{stroke:false});assert.equal(n.impacts(),0);}finally{delete globalThis.devicePixelRatio;}
+ globalThis.devicePixelRatio=1;try{const c=court();play(c);assert.deepEqual(c.impacts(),{drawn:1,missed:0});const n=court();play(n,{stroke:false});assert.deepEqual(n.impacts(),{drawn:0,missed:0});}finally{delete globalThis.devicePixelRatio;}
  const src=p=>readFileSync(new URL('../public/'+p,import.meta.url),'utf8'),pl=src('play.js');
  assert.ok(pl.includes("if(renderer?.lastDraw?.()?.ball?.hit==='contact')pock();"),'pok à l’image du contact');
  assert.ok(pl.includes('function pock(){try{audio??=new AudioContext();'),'pok synthétisé');
- assert.ok(src('controller.js').includes("if(d.reason==='return'||d.reason==='serve'||d.reason==='held')navigator.vibrate?.(30);"),'vibration courte sur frappe acceptée ou gardée prête');
+ assert.ok(src('controller.js').includes("if(d.reason==='return'||d.reason==='serve')navigator.vibrate?.(30);"),'vibration courte sur frappe acceptée — pas sur « gardée prête » (0160-G)');
  assert.ok(!/BURST_MS|#f4ffd0/.test(src('court3d.js')),'plus d’anneau lumineux');
 });
 
@@ -130,5 +130,25 @@ test('P1.9d impact : la raquette cède de 3 cm au plus dans le sens de la balle 
   assert.ok(max>.02&&max<=.03+1e-9,'recul max '+(max*100).toFixed(1)+' cm');
   for(const x of f.filter(x=>x.hit==='dwell'||x.hit==='contact'))assert.ok(dist(x.p,x.head)<1e-9);
   console.log('[P1.9d] recul max de la raquette '+(max*100).toFixed(2)+' cm');
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+// 0160-G §4a — reproduction de ChatGPT : armée, puis la caméra n'envoie plus de pose ; la frappe gardée ne doit PAS partir.
+test('0160-G §4a frappe gardée : jamais sans pose fraîche au départ ; repart si la caméra revient à temps ; jamais sur un autre passage',()=>{
+ // Montage exact de 0160-G : joueur en profondeur 0, balle à ligne+199 ; il avance (profondeur 1) à 2010, la balle est alors dans la fenêtre.
+ const arm=()=>{const g=game(0);bodyPosition(g,0,2000,{depth:0});g.ball={...heldBall(g,0),x:roomLine(g,0)+199,y:g.paddles[0],z:50,vx:-440,vy:0,vz:0,bounces:1,hitter:1};assert.equal(swingResult(g,0,2000,0,.4).reason,'held');return g;};
+ let g=arm();bodyPosition(g,0,2010,{depth:1});assert.equal(strikeWindow(g,0).status,'in_window','balle dans la fenêtre (contrôle du montage)');tick(g,.033,2400);
+ assert.notEqual(g.strokes[0]?.kind,'return','pas de départ sans pose fraîche');assert.equal(Math.sign(g.ball.vx),-1);
+ g=arm();bodyPosition(g,0,2010,{depth:1});tick(g,.033,2400);bodyPosition(g,0,2420,{depth:1});tick(g,.033,2433);
+ assert.equal(g.strokes[0]?.kind,'return','repart quand la caméra revient avant l’échéance');
+ g=arm();g.strokeSeq++;g.body.at=2030;tick(g,.033,2033);assert.equal(g.held[0],null,'autre passage : oubliée');assert.equal(g.inputs[0].reason,'too_far');
+});
+// 0160-G §4b — impact compté « dessiné » seulement si une image met vraiment la balle sur le tamis ; sinon « manqué ».
+test('0160-G §4b compteur d’impacts : dessiné / manqué selon les images réellement rendues',()=>{
+ globalThis.devicePixelRatio=1;try{const {before,after}=states(),pose=idlePose(Infinity,0,'right'),o={pose,tracking:true,ballAge:0};
+  const run=times=>{const c=court();for(const now of times)c.render(now<1100?before:after,{...o,now});return {c,last:c.lastDraw()};};
+  assert.deepEqual(run([1000,1050,1101,1500]).c.impacts(),{drawn:0,missed:1},'aucune image pendant l’effet : manqué');
+  const r=run([1000,1050,1101,1101+70+70+5]);assert.deepEqual(r.c.impacts(),{drawn:1,missed:0},'première image après la tenue : balle sur le tamis = contact');
+  assert.equal(r.last.ball.hit,'contact');
  }finally{delete globalThis.devicePixelRatio;}
 });

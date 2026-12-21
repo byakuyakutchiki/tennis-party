@@ -92,7 +92,7 @@ export function createCourtRenderer(canvas){
   for(const s of [-1,1])box([s*5.7,.52,0],[.045,.52,.045],'#b5c3c6');box([0,.94,0],[5.7,.027,.027],'#e8eede');
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
- const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null,impacts=0;
+ const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null,impacts={drawn:0,missed:0};
  // exact (P1.6.4): the state is already AT the instant to show (delayed common view) — no extrapolation at all.
 // lastDraw: the human racket and the ball exactly as handed to drawRacket / the sphere (read back to check an impact).
  function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};const live=Number.isFinite(ballAge)&&!exact;
@@ -131,11 +131,14 @@ export function createCourtRenderer(canvas){
    else if(hs&&hs.seq!==hitSeq){hitSeq=hs.seq;hitFx=!exact&&geo&&prevBall&&['serve','return'].includes(hs.kind)?{t0:now,from:prevBall.p,v:prevBall.v,n:unit(prevBall.v,mul(geo.v,-1)),offset:null,shown:false}:null;}
    const pTrue=p;
    if(hitFx){const age=now-hitFx.t0;
-    if(exact||!geo||age<0||age>HIT_IN+DWELL_MS+HIT_OUT)hitFx=null;
+    // 0160-G §4b: an impact is counted DRAWN only on a frame that really puts the ball on the strings; an effect that ends
+    // without such a frame is counted MISSED.
+    if(exact||!geo||age<0||age>HIT_IN+DWELL_MS+HIT_OUT){if(!hitFx.shown)impacts.missed++;hitFx=null;}
     else if(age<HIT_IN){const q=add(hitFx.from,mul(hitFx.v,age/1000));p=add(q,mul(sub(geo.head,q),ease(age/HIT_IN)));hit='in';}
-    else if(age<HIT_IN+DWELL_MS){p=geo.head;squash=geo;hit=hitFx.shown?'dwell':'contact';if(!hitFx.shown){hitFx.shown=true;impacts++;}}
+    else if(age<HIT_IN+DWELL_MS){p=geo.head;squash=geo;hit=hitFx.shown?'dwell':'contact';if(!hitFx.shown){hitFx.shown=true;impacts.drawn++;}}
     else{const first=!hitFx.offset;if(first)hitFx.offset=sub(geo.head,p);p=add(p,mul(hitFx.offset,first?1:1-ease((age-HIT_IN-DWELL_MS)/HIT_OUT)));hit='out';
-     if(!hitFx.shown){hitFx.shown=true;impacts++;}}
+     // no frame fell in the dwell (heavy load): this first frame after it still draws the ball ON the strings — that is the contact.
+     if(!hitFx.shown&&first){hitFx.shown=true;impacts.drawn++;hit='contact';}}
     const fa=age-HIT_IN;if(hitFx&&fa>=0&&fa<FIBRE_MS&&geo){const k=fa/FIBRE_MS;// felt fibres: small, pale, few, slowing down and vanishing
      for(let j=0;j<FIBRES;j++){const a=j/FIBRES*2*Math.PI+.7,d=add(mul(geo.u,Math.cos(a)),add(mul(geo.axis,Math.sin(a)),mul(geo.v,.6))),rad=.012*(1-k);
       r.ellipsoid(add(geo.head,mul(d,.05+.22*Math.sqrt(k))),[rad,rad,rad],'#e6ebcf');}}}
@@ -152,5 +155,5 @@ export function createCourtRenderer(canvas){
    else r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R,...(hit?{hit}:{}),...(shape?{shape,stretch}:{})};}
   return diagnostic;
  }
- return {render,lastDraw:()=>lastDraw,impacts:()=>impacts};
+ return {render,lastDraw:()=>lastDraw,impacts:()=>({...impacts})};
 }
