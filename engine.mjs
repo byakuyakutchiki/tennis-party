@@ -1,6 +1,7 @@
 import {observeHeld,beforeObservedReturn,afterObservedReturn} from './return-observation.mjs';
 import {DEPTH_REACH,LATERAL_REACH,playerLine,strikeWindow} from './public/strike-window.js';
 import {initRoom,placeRoom,roomFresh,launchRoom,tickRoom} from './public/room-rules.js';
+import {solveIntensityReturn} from './public/intensity-law.js';
 export const W=960,H=540;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 // P1.9c (Ludovic, 21/12 : « je veux envoyer le coup juste après le rebond ») — en pièce, une frappe un peu tôt sur une balle qui
@@ -8,7 +9,7 @@ const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 // HOLD_MS sinon. Une balle qui passe hors de portée (côté, hauteur) ou dépasse le joueur reste manquée.
 export const HOLD_MS=450,HOLD_BOUNCED_MS=900;
 export const newGame=()=>({placement:'tilt',body:null,held:[null,null],strokes:[null,null],strokeSeq:0,players:[null,null],mode:'multi',aiSlot:null,score:[0,0],ball:{x:W/2,y:H/2,vx:0,vy:0},paddles:[H/2,H/2],targets:[null,null],poses:[null,null],inputs:[null,null],inputSeq:0,phase:'waiting',winner:null,serve:0,lastHit:[-1e9,-1e9]});
-export function reset(g){const {players,mode,aiSlot,placement}=g;Object.assign(g,newGame(),{players,mode,aiSlot,placement});delete g.training;if(placement==='room')initRoom(g);else delete g.depths;g.phase=players.every(Boolean)?'ready':'waiting';if(mode==='solo'&&aiSlot!==null)g.serve=1-aiSlot;}
+export function reset(g){const {players,mode,aiSlot,placement,exp}=g;Object.assign(g,newGame(),{players,mode,aiSlot,placement,...(exp?{exp}:{})});delete g.training;if(placement==='room')initRoom(g);else delete g.depths;g.phase=players.every(Boolean)?'ready':'waiting';if(mode==='solo'&&aiSlot!==null)g.serve=1-aiSlot;}
 export function record(g,i,kind,reason){g.inputs[i]={seq:++g.inputSeq,kind,reason};}
 export function pose(g,i,position,angle=0,source='touch'){
  if(![0,1].includes(i)||!g.players[i]||i===g.aiSlot||!Number.isFinite(position)||!Number.isFinite(angle))return false;
@@ -23,6 +24,10 @@ export function bodyPosition(g,position,now,cue={}){if(!['camera','room'].includ
 export function lateralTarget(i,right){return H/2+(i===0?1:-1)*clamp(right,-1,1)*(H/2-55);}
 // Predict arrival in the current arcade court, including side-wall bounces.
 export function intercept(g,i){const b=g.ball,dir=i===0?1:-1;if(g.phase!=='playing'||b.vx*dir>=0)return null;const t=Math.max(0,((i===0?100:W-100)-b.x)/b.vx);const span=H-50,z=((b.y-25+b.vy*t)%(2*span)+2*span)%(2*span);return clamp(25+(z>span?2*span-z:z),55,H-55);}
+// 0177-G lot 2 — option expérimentale « intensité » (g.exp.intensity, coupée par défaut) : un renvoi HUMAIN de match en pièce suit la
+// loi d'intensité ; sinon, ou si elle ne sait pas répondre, la loi historique à l'identique. Service, IA et entraînements inchangés.
+function launchReturn(g,i,aim,power){const v=g.exp?.intensity===true&&g.placement==='room'&&i!==g.aiSlot&&!g.training?solveIntensityReturn(g.ball,i,{aim,power}):null;
+ if(!v)return launchRoom(g,i,aim,power,'return');const b=g.ball;g.ball={x:b.x,y:b.y,z:b.z,...v,bounces:0,hitter:i};g.phase='playing';}
 function acceptedStroke(g,i,now,kind){g.strokes[i]={seq:++g.strokeSeq,at:now,kind};}
 export function swingResult(g,i,now,aim=0,power=.5,observationTicket=null){
  const reject=reason=>({hit:false,reason});
@@ -40,7 +45,7 @@ export function swingResult(g,i,now,aim=0,power=.5,observationTicket=null){
   const w=strikeWindow(g,i);if(!w?.active)return reject('other_turn');
   if(!w.inDepth&&w.status==='early'){const lim=(b.bounces??0)>=1?HOLD_BOUNCED_MS:HOLD_MS;if(w.etaMs!==null&&w.etaMs<=lim){g.held??=[null,null];g.held[i]={until:now+w.etaMs+400,aim,power,seq:g.strokeSeq};observeHeld(g,i,now,g.held[i],observationTicket);g.lastHit[i]=now;return {hit:false,reason:'held'};}}
   if(!w.inDepth)return reject('too_far');if(!w.inLateral)return reject('out_of_reach');if(!w.inHeight)return reject('height');
-  g.lastHit[i]=now;const observed=beforeObservedReturn(g,i,now,aim,power,observationTicket);launchRoom(g,i,aim,power,'return');acceptedStroke(g,i,now,'return');afterObservedReturn(g,observed);return {hit:true,reason:'return'};
+  g.lastHit[i]=now;const observed=beforeObservedReturn(g,i,now,aim,power,observationTicket);launchReturn(g,i,aim,power);acceptedStroke(g,i,now,'return');afterObservedReturn(g,observed);return {hit:true,reason:'return'};
  }
  if(g.phase==='ready'){g.lastHit[i]=now;b.x=i===0?110:W-110;b.y=g.paddles[i];b.vx=dir*420;b.vy=aim*180;g.phase='playing';acceptedStroke(g,i,now,'serve');return {hit:true,reason:'serve'};}
  if(g.phase!=='playing'||Math.sign(b.vx)===dir)return reject('other_turn');
@@ -54,7 +59,7 @@ export function swing(g,i,now,aim=0,power=.5){return swingResult(g,i,now,aim,pow
 // 0160-G §4a: it never leaves without a FRESH body (camera) at that instant, and only on the same ball passage (no stroke since).
 function releaseHeld(g,now){const fresh=roomFresh(g,now);for(const i of [0,1]){const h=g.held?.[i];if(!h)continue;const w=g.phase==='playing'?strikeWindow(g,i):null;
   if(!w?.active||w.status==='late'||now>h.until||h.seq!==g.strokeSeq){g.held[i]=null;record(g,i,'swing','too_far');continue;}
-  if(fresh&&w.inDepth&&w.inLateral&&w.inHeight){g.held[i]=null;g.lastHit[i]=now;const observed=beforeObservedReturn(g,i,now,h.aim,h.power,null,h);launchRoom(g,i,h.aim,h.power,'return');acceptedStroke(g,i,now,'return');record(g,i,'swing','return');afterObservedReturn(g,observed);}}}
+  if(fresh&&w.inDepth&&w.inLateral&&w.inHeight){g.held[i]=null;g.lastHit[i]=now;const observed=beforeObservedReturn(g,i,now,h.aim,h.power,null,h);launchReturn(g,i,h.aim,h.power);acceptedStroke(g,i,now,'return');record(g,i,'swing','return');afterObservedReturn(g,observed);}}}
 export function tick(g,dt,now=performance.now(),t0){
  if(g.placement==='room'){const r=tickRoom(g,dt,now,swing,t0);releaseHeld(g,now);return r;}
  for(let i=0;i<2;i++){if(!g.players[i])continue;let target=g.targets[i];if(i!==g.aiSlot&&g.placement!=='tilt'){const fresh=g.placement==='camera'&&g.body&&now-g.body.at>=0&&now-g.body.at<350;target=fresh?lateralTarget(i,g.body.position):intercept(g,i);if(g.placement==='camera'&&!fresh&&g.body)g.body=null;}else if(target===null&&g.phase==='playing')target=clamp(g.ball.y,55,H-55);if(target!==null){const delta=target-g.paddles[i];g.paddles[i]+=Math.sign(delta)*Math.min(Math.abs(delta),dt*(i!==g.aiSlot&&g.placement!=='tilt'?750:g.targets[i]===null?490:1100));}}
