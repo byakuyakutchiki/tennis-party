@@ -29,6 +29,19 @@ const seenSwings=new Set(),seenGestures=new Set(),pendingGestures=[],latency={ca
 let classRef=null,frameMeta=null,strokeShown=-Infinity,stringShown=-Infinity,primed=false,drill=null,lastCut=0,drillFlash=null;
 // P1.5 solo training (no recording needed). lastActivity: server time of the last gesture or swing (rest detection).
 let training=null,trainKind='forehand',lastActivity=-Infinity,audio=null;
+// Échauffement avec le coach (Claude, 0174-C — Ludovic : « c'est un jeu immersif, je n'annonce rien ») : le coach enchaîne
+// cuillère, coup droit et smash, WARMUP_BALLS essais chacun, avec l'exercice d'entraînement existant. Le coup DEMANDÉ étiquette
+// le journal passif côté serveur (aucun effet sur la balle ni le score) ; le bilan par méthode s'affiche à la fin.
+const WARMUP_STEPS=[{label:'lob',kind:'forehand',say:'ta cuillère (par en dessous)',name:'Cuillère'},{label:'drive',kind:'forehand',say:'ton coup droit',name:'Coup droit'},{label:'smash',kind:'smash',say:'ton smash',name:'Smash'}],WARMUP_BALLS=5;
+let warm=null;
+function warmSay(){const s=WARMUP_STEPS[warm.i];trainStatus('Coach : montre-moi '+s.say+' — balle '+Math.min(warm.n+1,WARMUP_BALLS)+'/'+WARMUP_BALLS);}
+async function warmStep(){const s=WARMUP_STEPS[warm.i];training=null;trainKind=s.kind;$('trainBall').checked=true;$('trainSlow').checked=false;$('trainContact').value='';warm.n=0;await $('trainStart').onclick();if(training)warmSay();else warm=null;}
+async function warmEnd(){warm=null;training=null;try{await post('/api/practice',{action:'stop'});}catch{}
+ try{const r=await post('/api/warmup-results',{});if(!r.enabled){trainStatus('Échauffement terminé — journal passif coupé sur ce serveur : pas de bilan.');controls();return;}
+  const line=s=>{const w=r.warmup?.[s.label];if(!w)return s.name+' : aucune frappe';const c=k=>w[k][s.label]+'/'+w.n;return s.name+' : B1a '+c('b1a')+' · position '+c('position')+' · face '+c('face');};
+  trainStatus('Échauffement terminé (depuis le démarrage du serveur) — '+WARMUP_STEPS.map(line).join(' | '));}
+ catch(e){trainStatus('Échauffement terminé, bilan indisponible : '+e.message,true);}controls();}
+async function warmAttempt(){if(!warm)return;warm.n++;if(warm.n<WARMUP_BALLS){warmSay();return;}warm.i++;if(warm.i<WARMUP_STEPS.length)await warmStep();else await warmEnd();}
 const keep=(a,v)=>{a.push(v);if(a.length>300)a.shift();},quant=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return Math.round(s[Math.floor((s.length-1)*p)]);};
 const serverNow=()=>toServer(performance.now(),clock.get())?.t??null,side=()=>human()===0?1:-1;
 captureCanvas.width=320;captureCanvas.height=180;const captureCtx=captureCanvas.getContext('2d');
@@ -254,7 +267,7 @@ function trainingTick(){
   // The coach presents the ball on the requested side (right-handed forehand = player's right), a lob for the smash.
   const h=human(),dom=$('hand').value==='left'?-1:1,off=s.kind==='forehand'?45:s.kind==='backhand'?-45:0,y=(state?.paddles?.[h]??270)+off*dom*(h===0?1:-1);
   post('/api/practice',{action:'feed',aim:Math.max(-1,Math.min(1,(y-270)/172))}).catch(e=>trainStatus('Balle non présentée : '+e.message,true));}
- if(r==='verdict')beep(s.verdict.success);
+ if(r==='verdict'){beep(s.verdict.success);warmAttempt();}
  const help=s.phase==='paused'?s.pause.action+' — l’exercice reprend tout seul':s.phase==='feedback'?s.verdict.help:s.phase==='cue'&&!ball?'geste naturel, sans le ralentir':'';
  $('trainHelp').hidden=!help;text('trainHelp',help);
  text('trainOpen','Entraînement · '+TRAINING_NAMES[s.kind]+' '+s.successes+'/'+s.reps);
@@ -271,13 +284,14 @@ $('trainStart').onclick=async()=>{
  if(recording){trainStatus('Impossible de démarrer : enregistrement PC en cours — clique « Arrêter l’enregistrement » pour t’entraîner sans enregistrer.',true);return;}
  try{await clock.sync();const cD=$('trainContact').value,contactOpt=ball&&cD!==''&&trainKind!=='serve'?{D:Number(cD),margin:Number($('trainMargin').value)/100,size:$('ballSize').value}:undefined;
   if(contactOpt&&!compact()){trainStatus('Le contact au tamis demande le suivi « Petit salon · buste ».',true);return;}
-  await post('/api/practice',{action:'start',kind:trainKind,ball,slow:ball&&$('trainSlow').checked,...(contactOpt?{contact:contactOpt}:{})});resetViewTrack(view);viewFrames=[];training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
+  await post('/api/practice',{action:'start',kind:trainKind,ball,slow:ball&&$('trainSlow').checked,...(contactOpt?{contact:contactOpt}:{}),...(warm?{warmup:WARMUP_STEPS[warm.i].label}:{})});resetViewTrack(view);viewFrames=[];training=createTraining({kind:trainKind,ball});lastActivity=serverNow()??-Infinity;
   // The panel folds away: only the progress button stays, so nothing covers the court or the cue.
   $('trainPanel').hidden=true;trainStatus(TRAINING_NAMES[trainKind]+(ball?(ball&&$('trainSlow').checked?' avec balle lente':' avec balle'):' sans balle')+' : attends « '+(ball?(trainKind==='serve'?'SERS !':'BALLE !'):'FAIS UN '+TRAINING_NAMES[trainKind])+' » sur la TV.');controls();}
  catch(e){trainStatus('Impossible de démarrer : '+e.message,true);}};
+$('warmupStart').onclick=async()=>{if(warm||training){trainStatus('Termine d’abord l’exercice en cours (« Retour »).',true);return;}warm={i:0,n:0};await warmStep();};
 $('trainAgain').onclick=()=>{if(!training)return;training.restart();lastActivity=serverNow()??-Infinity;trainStatus('On recommence : '+TRAINING_NAMES[training.state.kind]+' 0/'+training.state.reps+'.');};
 // Retour ends the training on the server too; also after a page reload (state.training without a local exercise).
-$('trainBack').onclick=async()=>{if(!training&&!state?.training)return;training=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');
+$('trainBack').onclick=async()=>{if(!training&&!state?.training)return;training=null;warm=null;$('trainHelp').hidden=true;text('trainOpen','Entraînement');
  try{await post('/api/practice',{action:'stop'});trainStatus('Entraînement terminé. Le match reprend.');}catch(e){trainStatus('Arrêt non confirmé par le serveur : '+e.message+' — clique encore « Retour ».',true);}controls();};
 async function drillStep(){
  if(!drill||drill.busy||drill.finished)return;drill.busy=true;

@@ -24,7 +24,7 @@ const equalFeatures=(a,b)=>['startAt','peakAt','throughAt','uncertainty','peakAc
 const duration=(end,start)=>fin(end)&&fin(start)?Math.round((end-start)*1000)/1000:null;
 export function createIntentTransport(g,{eligible=()=>true}={}){
  let epoch,scope=null,grip=null,bodyKey=null,hand=null,history,requests,observer,scheduled=false,closed=false;
- const pending=[],earlyTally=()=>({measured:0,unknown:0,candidates:{lob:0,drive:0,smash:0},reasons:{}}),stats={early:{position:earlyTally(),face:earlyTally()},returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,conflicts:{arm:0,racket:0,anchor:0,features:0},reasons:{},last:null};
+ const pending=[],earlyTally=()=>({measured:0,unknown:0,candidates:{lob:0,drive:0,smash:0},reasons:{}}),tally3=()=>({lob:0,drive:0,smash:0,unknown:0}),warm=l=>stats.warmup[l]??={n:0,b1a:tally3(),position:tally3(),face:tally3()},stats={warmup:{},early:{position:earlyTally(),face:earlyTally()},returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,conflicts:{arm:0,racket:0,anchor:0,features:0},reasons:{},last:null};
  // Seal evidence immediately after launch, BEFORE later packets (even at equal clocks).
  function collect(){
   if(!observer)return;
@@ -34,16 +34,16 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
    stats.returns++;
    const req=e.ticket&&requests.get(e.ticket.requestId);
    if(pending.length>=MAX_REQ){stats.dropped++;stats.unknown++;continue;}
-   if(!req||!same(req.ticket,scope)||!same(e.ticket,scope)){pending.push({e});continue;}
+   if(!req||!same(req.ticket,scope)||!same(e.ticket,scope)){pending.push({e,label:g.training?.warmup??null});continue;}
    const f=req.features.findLast(x=>x.received<=e.at&&x.throughAt<=e.at);
    const sealed={...history,arm:history.arm.slice(),racket:history.racket.slice(),anchor:history.anchor.slice()};
-   pending.push({e,sealed,f});
+   pending.push({e,sealed,f,label:g.training?.warmup??null});
   }
  }
  function flush(){
   collect();
-  for(const {e,sealed,f} of pending.splice(0)){
-   if(!sealed){stats.unlinked++;stats.unknown++;stats.last={kind:e.kind,intent:null,reason:'unlinked_return',featureStage:'missing',featureSpanMs:null,peakSpanMs:null,quality:null};continue;}
+  for(const {e,sealed,f,label} of pending.splice(0)){
+   if(!sealed){if(label){const w=warm(label);w.n++;w.b1a.unknown++;w.position.unknown++;w.face.unknown++;}stats.unlinked++;stats.unknown++;stats.last={kind:e.kind,intent:null,reason:'unlinked_return',featureStage:'missing',featureSpanMs:null,peakSpanMs:null,quality:null};continue;}
    let r;try{r=f?.lost?{intent:null,reason:'conflicting_features_at_decision',quality:null}:evaluateObservedReturn(e,sealed,f);}catch{r={intent:null,reason:'observer_error',quality:null};}
    if(r.intent){stats.known++;if(r.quality?.status==='bracketed'&&r.quality.last!==null)stats.captureBacked++;}
    else stats.unknown++;
@@ -51,6 +51,9 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
    // 0172-C : comptage passif des deux indices précoces, à côté de B1a (hypothèses non validées, aucun effet sur le jeu).
    for(const k of ['position','face']){const x=r.early?.[k],t=stats.early[k];if(!x)continue;if(x.candidate){t.measured++;t.candidates[x.candidate]++;}else{t.unknown++;t.reasons[x.reason]=(t.reasons[x.reason]??0)+1;}}
    // Aggregate and timing-only summary. No request/identity/raw camera/quaternion data.
+   // Échauffement (0174-C) : le coup DEMANDÉ par le coach sert d'étiquette ; chaque méthode est comptée sous cette étiquette.
+   if(label){const w=warm(label);w.n++;w.b1a[r.intent??'unknown']++;
+    for(const k of ['position','face'])w[k][r.early?.[k]?.candidate??'unknown']++;}
    stats.last={kind:e.kind,intent:r.intent,reason:r.reason,early:r.early??null,
     featureStage:!f?'missing':f.lost?'conflict':f.partial?'partial':f.provisional?'provisional':'final',
     featureSpanMs:duration(f?.throughAt,f?.startAt),peakSpanMs:duration(f?.peakAt,f?.startAt),quality:r.quality?{
