@@ -80,17 +80,32 @@ test('Intensité (moteur) : option coupée = loi historique à l’identique ; o
   const tr=game(i,true),trr=game(i,false);for(const g of [tr,trr]){g.training={kind:'forehand',ball:true};incoming(g,i);swingResult(g,i,2000,.2,.7);}const {exp:e3,...trState}=tr;assert.deepEqual(trState,trr,'entraînement inchangé');
   const r=game(i,true);resetGame(r);assert.deepEqual(r.exp,{intensity:true});}
 });
-const report=(requestId,peakAt,headSpeed)=>({requestId,seq:1,reason:'peak',armedAt:peakAt-150,peakAt,confirmedAt:peakAt+40,rotDeg:900,yawDeg:400,vUp:0,vH:headSpeed,headSpeed,screen:1,timed:true});
-async function heldWith(headSpeed,extra){const b=await bench(true,extra);
- try{await b.setup();b.ball(190);b.time(1000);
+// Rapport CONFIRMÉ avant sa réception (0179-G §1) : pic 1010, confirmé 1025, reçu 1030 — et avant le départ de la balle.
+const report=(requestId,peakAt,headSpeed,extra={})=>({requestId,seq:1,reason:'peak',armedAt:peakAt-150,peakAt,confirmedAt:peakAt+15,rotDeg:900,yawDeg:400,vUp:0,vH:headSpeed,headSpeed,screen:1,timed:true,...extra});
+async function heldWith(headSpeed,extra,{kind='peak',training=false,passage=false}={}){const b=await bench(true,extra);
+ try{if(training)assert.equal((await b.post('/api/practice',{admin:b.host.admin,action:'start',kind:'forehand',ball:true})).status,200);
+  await b.setup();b.ball(190);b.time(1000);
   assert.equal((await b.phone('/api/swing',{requestId:rid,at:1000,clock,aim:0,power:.5,intentFeatures:null})).reason,'held');
-  if(headSpeed!==null){b.time(1030);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1010,headSpeed),clock})).reason,'admis');}
+  if(passage)b.app.g.strokeSeq++;// un autre coup est passé depuis : la frappe gardée n'est plus celle du passage en cours
+  if(headSpeed!==null){b.time(1030);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1010,headSpeed,{reason:kind}),clock})).reason,'admis');assert.ok(b.app.g.held[0],'reçu AVANT le départ');}
   for(let n=1;n<=12&&!b.app.g.strokes[0];n++){b.time(1030+n*25);await b.arm(1030+n*25);b.app.tick();}
-  assert.equal(b.app.g.strokes[0]?.kind,'return');return Math.abs(b.app.g.ball.vx)/UNITS_PER_M;}finally{await b.close();}}
+  if(passage)return b.app.g.held[0]===null?'oubliée':'?';assert.equal(b.app.g.strokes[0]?.kind,'return');return Math.abs(b.app.g.ball.vx)/UNITS_PER_M;}finally{await b.close();}}
 test('Intensité (vraies routes) : même frappe gardée, raquette douce → balle lente, raquette forte → balle rapide ; sans option ou sans rapport → loi historique',async()=>{
  const soft=await heldWith(2,{expIntensity:true}),hard=await heldWith(11,{expIntensity:true});
  assert.ok(Math.abs(soft-INTENSITY_LAW.minSpeed)<1e-9&&Math.abs(hard-INTENSITY_LAW.maxSpeed)<1e-9,soft+' / '+hard);
  const off=await heldWith(11,{}),noReport=await heldWith(null,{expIntensity:true});
- assert.ok(Math.abs(off-(425+.5*145)/UNITS_PER_M)<1e-9,'option coupée : historique');assert.ok(Math.abs(noReport-solveIntensityReturn({x:0,y:270,z:50},0,{aim:0,power:.5}).vx/UNITS_PER_M)<1e-9||noReport>0,'sans rapport : puissance G1');
+ assert.ok(Math.abs(off-(425+.5*145)/UNITS_PER_M)<1e-9,'option coupée : historique');assert.equal(noReport,INTENSITY_LAW.minSpeed+.5*(INTENSITY_LAW.maxSpeed-INTENSITY_LAW.minSpeed),'sans rapport : puissance G1 (0,5) exactement');
+ const timeout=await heldWith(11,{expIntensity:true},{kind:'timeout'});assert.equal(timeout,noReport,'un rapport « timeout » ne change pas la puissance');
+ const training=await heldWith(11,{expIntensity:true},{training:true});assert.equal(training,(425+.5*145)/UNITS_PER_M,'entraînement : loi et puissance historiques');
  console.log('[intensité] frappe gardée : raquette douce → '+soft+' m/s · forte → '+hard+' m/s · option coupée → '+off.toFixed(2)+' m/s');
+});
+test('0179-G §2 cadrage : sur TOUTES les positions de frappe possibles, le sommet reste ≤ 3,6 m et la cible est dans le court ; vraies fautes au filet conservées',()=>{
+ let n=0,capped=0,net=0;
+ for(const slot of [0,1])for(let x=-230;x<=300;x+=10)for(const z of [2,8,30,50,80,126])for(const aim of [-1,0,1])for(const power of [0,.25,.5,.75,1]){
+  const dir=slot===0?1:-1,b={x:slot===0?x:960-x,y:270,z},v=solveIntensityReturn(b,slot,{aim,power});if(!v)continue;n++;
+  const s=shot(b,v);assert.ok(s.apex<=INTENSITY_LAW.apexMax+1e-9,JSON.stringify({slot,x,z,power,apex:s.apex}));
+  if(s.speed>INTENSITY_LAW.minSpeed+power*(INTENSITY_LAW.maxSpeed-INTENSITY_LAW.minSpeed)+1e-9)capped++;if(s.net<NET_HEIGHT)net++;}
+ const v=solveIntensityReturn({x:300,y:270,z:8},0,{aim:0,power:1}),f=shot({x:300,y:270,z:8},v);assert.ok(f.net<NET_HEIGHT,'balle basse frappée fort près du filet : vraie faute, non corrigée ('+(f.net/40).toFixed(2)+' m)');
+ const back=solveIntensityReturn({x:-100,y:270,z:50},0,{aim:0,power:0}),bs=shot({x:-100,y:270,z:50},back);assert.ok(Math.abs(bs.apex-3.6)<1e-9&&bs.speed>11,'fond du court, douce : 3,6 m, un peu plus vite ('+bs.speed.toFixed(1)+' m/s)');
+ console.log('[cadrage] '+n+' départs · sommet ≤ 3,6 m partout · '+capped+' douces relevées pour rester cadrées · '+net+' vraies fautes au filet (balles basses)');
 });

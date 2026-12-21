@@ -110,8 +110,9 @@ test('P2.0 journal (vraies routes) : rapport relié à la frappe, côté/trajet/
   assert.equal(await why(1200,report(rid,1070,{timed:false})),'non_daté');
   assert.equal(await why(1230,report(rid,1070)),'ordre','seq 1 déjà admis');
   assert.equal(await why(1800,report(rid,1100,{seq:2})),'tardif','pic vieux de 700 ms');
-  assert.equal(await why(1830,report(rid,1810,{seq:3,armedAt:1700})),'admis','pic plus fort et frais du même geste');
-  const r2=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;assert.equal(r2.reports,7);assert.equal(r2.invalid,1);assert.equal(r2.unlinked,1);assert.equal(r2.untimed,1);assert.equal(r2.outOfOrder,1);assert.equal(r2.stale,1);assert.equal(r2.peak,2);assert.equal(r2.gestures,1);
+  assert.equal(await why(1830,report(rid,1810,{seq:3,armedAt:1700})),'futur','confirmé 20 ms APRÈS sa réception (0179-G §1)');
+  assert.equal(await why(1860,report(rid,1810,{seq:3,armedAt:1700})),'admis','pic plus fort, confirmé avant réception, frais');
+  const r2=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;assert.equal(r2.reports,8);assert.equal(r2.invalid,1);assert.equal(r2.unlinked,1);assert.equal(r2.untimed,1);assert.equal(r2.outOfOrder,1);assert.equal(r2.stale,1);assert.equal(r2.future,1);assert.equal(r2.peak,2);assert.equal(r2.gestures,1);
  }finally{await b.close();}
 });
 test('P2.0 journal coupé (par défaut) : route inexistante, aucun bilan',async()=>{
@@ -149,8 +150,15 @@ test('0177-G lot 1 : le départ réel d’une frappe gardée lui est attribué (
 test('0177-G lot 1 (téléphone) : version chargée affichée ; rechargement UNE fois par version, hors partie et hors enregistrement',async()=>{
  const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
  assert.ok(js.includes("import {LOADED_BUILD} from '/build.js';"));
- assert.ok(js.includes("if(session||rec.state().on)return;"),'jamais en partie ni pendant un enregistrement');
- assert.ok(js.includes("sessionStorage.getItem('tp-reloaded-for')===id)return;sessionStorage.setItem('tp-reloaded-for',id);location.reload();"),'une seule fois par version');
+ assert.ok(js.includes('const recIdle=()=>{const s=rec.state();return !s.on&&!s.seg&&!s.busy&&!s.queue.length;};'),'enregistrement, segment, envoi ou file : jamais (0179-G §3)');
+ assert.ok(js.includes("if(session||!recIdle()){msg('Nouvelle version du jeu : rechargement dès que les enregistrements sont envoyés.');return;}"),'revérifié juste avant de recharger, avec un message');
+ assert.ok(js.includes("sessionStorage.getItem('tp-reloaded-for')===id)return;")&&js.includes("sessionStorage.setItem('tp-reloaded-for',id);location.reload();"),'une seule fois par version');
  assert.ok(js.includes("reloadIfStale();}")&&js.includes('setTimeout(reloadIfStale,0);'),'à la reconnexion et à l’ouverture');
  assert.ok(js.includes("'Raquette : version téléphone '"),'contrôle visible');
+});
+test('0179-G §1 : horloge imprécise (aller-retour > 80 ms) refusée',async()=>{
+ const b=await bench();
+ try{await b.setup();b.ball();b.time(1000);await b.phone('/api/swing',{at:1000,clock,requestId:rid,intentFeatures:b.feature(),aim:0,power:.5});
+  b.time(1100);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1050),clock:{offset:0,rtt:200}})).reason,'horloge');
+ }finally{await b.close();}
 });

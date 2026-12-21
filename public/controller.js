@@ -9,7 +9,7 @@ const racketPeak=createRacketPeak();
 // 0177-G lot 1 : contrôle visible — chaque absence a une raison (pas de silence) ; le dénominateur reste les frappes tentées.
 const peakCount={hits:0,computed:0,sent:0,admitted:0,last:'—'};
 function peakCheck(){const ok=v=>v?'✓':'✗',same=LOADED_BUILD?.id&&LOADED_BUILD.id===serverBuild;$('racketCheck').textContent='Raquette : version téléphone '+(LOADED_BUILD?.commit??'?')+' '+ok(same)+' · journal '+ok(session?.intentObservation?.enabled)+' · horloge '+ok(clockNow())+' · orientation '+ok(current&&performance.now()-current.t<250)+' · frappes '+peakCount.hits+' · rapports calculés '+peakCount.computed+' / envoyés '+peakCount.sent+' / admis '+peakCount.admitted+' · dernier : '+peakCount.last;}
-let serverBuild=null;setInterval(()=>{fetch('/api/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{serverBuild=h?.build?.id??null;peakCheck();}).catch(()=>{});},5000);
+let serverBuild=null;setInterval(()=>{fetch('/api/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{serverBuild=h?.build?.id??null;peakCheck();if(!session&&serverBuild&&serverBuild!==LOADED_BUILD?.id)reloadIfStale();}).catch(()=>{});},5000);
 function sendPeak(r){peakCount.computed++;const clock=clockNow();if(!session||!clock){peakCount.last=!session?'pas de session':'pas d’horloge';peakCheck();return;}
  if(!session.intentObservation?.enabled){peakCount.last='journal coupé';peakCheck();return;}peakCount.sent++;
  fetch('/api/racket-peak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:session.token,...intentMeta(),requestId:r.requestId,report:r,clock}),signal:AbortSignal.timeout(1000)}).then(x=>x.json()).then(d=>{if(d.admitted)peakCount.admitted++;peakCount.last=d.reason??(d.error||'?');peakCheck();}).catch(e=>{peakCount.last='réseau : '+e.message;peakCheck();});}
@@ -37,8 +37,12 @@ async function post(path,data){const start=performance.now();const r=await fetch
 function lost(){session=null;sessionStorage.removeItem('tennis-token');stopMotion();$('controls').hidden=true;$('join').hidden=false;$('pin').value='';msg('Nouvelle partie sur la TV : rescanne le QR code ou tape le nouveau code.');reloadIfStale();}
 // 0177-G lot 1 : si le serveur a changé de version, ce téléphone exécute encore l'ancien programme — rechargement UNE fois, seulement
 // hors partie (session perdue ou pas encore rejointe), jamais pendant un enregistrement ; aucune donnée effacée.
-async function reloadIfStale(){try{if(session||rec.state().on)return;const h=await(await fetch('/api/health',{cache:'no-store'})).json(),id=h?.build?.id;
- if(!id||id===LOADED_BUILD?.id||sessionStorage.getItem('tp-reloaded-for')===id)return;sessionStorage.setItem('tp-reloaded-for',id);location.reload();}catch{}}
+// 0179-G §3 : jamais pendant un enregistrement, un segment ouvert, une file ou un envoi en cours (aucune perte) ; revérifié juste avant.
+const recIdle=()=>{const s=rec.state();return !s.on&&!s.seg&&!s.busy&&!s.queue.length;};
+async function reloadIfStale(){try{if(session)return;const h=await(await fetch('/api/health',{cache:'no-store'})).json(),id=h?.build?.id;
+ if(!id||id===LOADED_BUILD?.id||sessionStorage.getItem('tp-reloaded-for')===id)return;
+ if(session||!recIdle()){msg('Nouvelle version du jeu : rechargement dès que les enregistrements sont envoyés.');return;}
+ sessionStorage.setItem('tp-reloaded-for',id);location.reload();}catch{}}
 setTimeout(reloadIfStale,0);// après l’évaluation complète du module (rec, session…)
 function joined(s){session=s;sessionStorage.setItem('tennis-token',s.token);$('join').hidden=true;$('controls').hidden=false;$('player').textContent='Joueur '+(s.slot+1);msg('Prêt !');}
 const saved=sessionStorage.getItem('tennis-token');if(saved)post('/api/join',{token:saved}).then(joined).catch(()=>sessionStorage.removeItem('tennis-token'));

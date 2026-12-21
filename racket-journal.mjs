@@ -4,7 +4,7 @@
 // Mémoire bornée, rien sur disque, aucun identifiant dans le bilan.
 import {strikeWindow} from './public/strike-window.js';
 export const RACKET_CLASS=Object.freeze({yawMin:60,vertical:1.5});
-const fin=Number.isFinite,validRid=r=>typeof r==='string'&&/^[0-9a-f]{16}$/.test(r),RING_MS=2000,MAX=64,MAX_AGE_MS=500;
+const fin=Number.isFinite,validRid=r=>typeof r==='string'&&/^[0-9a-f]{16}$/.test(r),RING_MS=2000,MAX=64,MAX_AGE_MS=500,MAX_RTT_MS=80;
 // Coup droit d'un droitier : rotation anti-horaire vue de haut, écran vers le mouvement ; revers : l'inverse (mesures du 21/12).
 export function sideOf(r,hand='right'){const y=hand==='left'?-r.yawDeg:r.yawDeg;if(Math.abs(y)<RACKET_CLASS.yawMin)return 'indécis';return r.screen>0&&y>0?'coup droit':r.screen<0&&y<0?'revers':'incohérent';}
 export const pathOf=r=>r.vUp>RACKET_CLASS.vertical?'monte':r.vUp<-RACKET_CLASS.vertical?'descend':'à plat';
@@ -16,19 +16,22 @@ export function validReport(r){
 const count=(a,f)=>a.reduce((o,x)=>{const k=f(x);o[k]=(o[k]??0)+1;return o;},{});
 const median=a=>{const v=a.filter(fin).sort((x,y)=>x-y);return v.length?Math.round(v[Math.floor(v.length/2)]):null;};
 export function createRacketJournal(){
- const ring=[],swings=new Map(),finals=new Map(),counters={reports:0,invalid:0,untimed:0,unlinked:0,outOfOrder:0,stale:0,peak:0,timeout:0};
+ const ring=[],swings=new Map(),finals=new Map(),counters={reports:0,invalid:0,untimed:0,unlinked:0,outOfOrder:0,stale:0,clock:0,future:0,peak:0,timeout:0};
  const keep=(m,k,v)=>{m.delete(k);m.set(k,v);if(m.size>MAX)m.delete(m.keys().next().value);};
  return {
   // Ball and lines after each tick (room only), to read the window at the peak instant afterwards.
   tick(now,g){if(g.placement!=='room')return;ring.push({t:now,placement:g.placement,phase:g.phase,ball:{...g.ball},depths:g.depths?[...g.depths]:undefined,paddles:[...g.paddles]});while(ring.length&&ring[0].t<now-RING_MS)ring.shift();},
   // passSeq : numéro du dernier coup AVANT cette frappe — seul le coup suivant (passSeq+1) peut être son départ réel.
   swing(slot,requestId,arrival,reason,passSeq){if(validRid(requestId)&&fin(arrival)&&Number.isSafeInteger(passSeq))keep(swings,requestId,{slot,arrival,reason,passSeq,lastSeq:0});},
-  peak({slot,requestId,report,offset,hand,g,now}){
+  peak({slot,requestId,report,offset,rtt,hand,g,now}){
    counters.reports++;
    if(!validReport(report)||report.requestId!==requestId){counters.invalid++;return 'invalide';}
    // 0177-G lot 1 : horodatage fiable, ordre strict des seq, fraîcheur ; pic confirmé et fin de fenêtre comptés à part.
    if(report.timed!==true){counters.untimed++;return 'non_daté';}
-   const sw=swings.get(requestId);if(!sw||sw.slot!==slot||!fin(offset)){counters.unlinked++;return 'non_relié';}
+   const sw=swings.get(requestId);if(!sw||sw.slot!==slot){counters.unlinked++;return 'non_relié';}
+   // 0179-G §1 : horloge assez précise (aller-retour ≤ 80 ms) et rapport CONFIRMÉ avant sa réception (jamais une confirmation future).
+   if(!fin(offset)||!fin(rtt)||rtt<0||rtt>MAX_RTT_MS){counters.clock++;return 'horloge';}
+   if(report.confirmedAt+offset>now+rtt/2){counters.future++;return 'futur';}
    if(report.seq<=sw.lastSeq){counters.outOfOrder++;return 'ordre';}
    const peakAt=report.peakAt+offset;if(now-peakAt>MAX_AGE_MS||peakAt>now+40){counters.stale++;return 'tardif';}
    sw.lastSeq=report.seq;counters[report.reason]++;
