@@ -22,21 +22,23 @@ export function racketSample(s,L=PEAK_LIMITS){
  return {rotDeg:Math.hypot(r.alpha,r.beta,r.gamma),yawDeg:dot(w,up)*180/Math.PI,vUp,vH:Math.sqrt(Math.max(0,head*head-vUp*vUp)),headSpeed:head,screen:v[2]>=0?1:-1};
 }
 export function createRacketPeak(L=PEAK_LIMITS){
- let ep=null;
+ // P0 (G du 21/12) : chaque maillon compté, pour voir sur le VRAI téléphone où la chaîne casse (jamais de silence).
+ let ep=null;const n={armed:0,samples:0,noOrientation:0,noRotation:0,peaks:0,timeouts:0};
  const report=(reason,t)=>{const b=ep.best;ep.sent=b;ep.seq++;return {requestId:ep.requestId,seq:ep.seq,reason,armedAt:ep.start,peakAt:b.t,confirmedAt:t,
   rotDeg:b.rotDeg,yawDeg:b.yawDeg,vUp:b.vUp,vH:b.vH,headSpeed:b.headSpeed,screen:b.screen,timed:ep.timed};};
  return {
   // At the G1 hit, with its requestId: a new gesture replaces any previous one (which then reports nothing).
-  arm(requestId,at,timed=true){ep=fin(at)&&typeof requestId==='string'?{requestId,start:at,best:null,sent:null,seq:0,timed:timed===true}:null;},
+  arm(requestId,at,timed=true){ep=fin(at)&&typeof requestId==='string'?{requestId,start:at,best:null,sent:null,seq:0,timed:timed===true}:null;if(ep)n.armed++;},
   update(s){
    if(!ep||!fin(s?.t)||s.t<ep.start)return null;
    if(s.timed!==true)ep.timed=false;
-   if(s.t-ep.start>L.maxMs){const out=ep.best&&ep.best!==ep.sent?report('timeout',s.t):null;ep=null;return out;}
-   const k=racketSample(s,L);if(!k)return null;
+   if(s.t-ep.start>L.maxMs){const out=ep.best&&ep.best!==ep.sent?report('timeout',s.t):null;if(out)n.timeouts++;ep=null;return out;}
+   const k=racketSample(s,L);if(!k){n[s?.orientation?'noRotation':'noOrientation']++;return null;}n.samples++;
    if(!ep.best||k.rotDeg>ep.best.rotDeg){ep.best={t:s.t,...k};return null;}
-   return ep.best!==ep.sent&&ep.best.rotDeg>=L.minRotation&&k.rotDeg<=ep.best.rotDeg*L.dropRatio?report('peak',s.t):null;
+   const out=ep.best!==ep.sent&&ep.best.rotDeg>=L.minRotation&&k.rotDeg<=ep.best.rotDeg*L.dropRatio?report('peak',s.t):null;if(out)n.peaks++;return out;
   },
   reset(){ep=null;},
   armed:()=>ep?.requestId??null,
+  stats:()=>({...n}),
  };
 }

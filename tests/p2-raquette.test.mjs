@@ -122,8 +122,8 @@ test('P2.0 journal coupé (par défaut) : route inexistante, aucun bilan',async(
 });
 test('P2.0 téléphone : suivi armé à l’envoi, nourri par chaque mesure avec l’orientation récente, envoyé seulement si le journal est actif',async()=>{
  const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
- assert.ok(js.includes('strokes.tag(rid);racketPeak.arm(rid,at,intentDetectTimed);'));
- assert.ok(js.includes('orientation:current&&Math.abs(at-current.t)<=60?current:null'));
+ assert.ok(js.includes('strokes.tag(rid);racketPeak.arm(rid,performance.now(),true);'),'armé sur l’horloge de réception (P0)');
+ assert.ok(js.includes('const rt=performance.now(),pk=racketPeak.update({t:rt,timed:true,rotationRate:e.rotationRate,orientation:current&&rt-current.t>=0&&rt-current.t<=100?current:null});'),'mouvement et orientation sur la même horloge (P0)');
  assert.ok(js.includes('if(pk)sendPeak(pk);')&&js.includes("if(!session.intentObservation?.enabled){peakCount.last='journal coupé'"),'envoyé seulement si le journal est actif, sinon compté avec sa raison');
  assert.ok(js.includes('function stopMotion(){racketPeak.reset();'));
 });
@@ -161,4 +161,23 @@ test('0179-G §1 : horloge imprécise (aller-retour > 80 ms) refusée',async()=>
  try{await b.setup();b.ball();b.time(1000);await b.phone('/api/swing',{at:1000,clock,requestId:rid,intentFeatures:b.feature(),aim:0,power:.5});
   b.time(1100);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1050),clock:{offset:0,rtt:200}})).reason,'horloge');
  }finally{await b.close();}
+});
+test('P0 (G du 21/12) : chaque maillon du suivi est compté — mesure sans orientation, armement, pics',()=>{
+ const p=createRacketPeak();p.arm('0123456789abcdef',1000);
+ p.update({t:1010,timed:true,rotationRate:{alpha:500,beta:0,gamma:0},orientation:null});
+ for(const [t,a] of [[1020,300],[1036,900],[1052,500]])p.update(sample(t,{alpha:a}));
+ assert.deepEqual(p.stats(),{armed:1,samples:3,noOrientation:1,noRotation:0,peaks:1,timeouts:0});
+});
+test('P0 : le bilan de chaîne du téléphone arrive au serveur et se lit depuis le PC hôte ; route absente si le journal est coupé',async()=>{
+ const b=await bench(),off=await bench(false);
+ try{await b.setup();await off.setup();const diag={build:'8ed4f3a',buildOk:true,journal:true,clock:true,motionOn:true,motion:120,orientation:90,orientationAgeMs:12,peak:{armed:2,samples:0,noOrientation:40,noRotation:0,peaks:0,timeouts:0},hits:2,computed:0,sent:0,admitted:0,last:'—'};
+  b.time(1100);assert.equal((await b.phone('/api/phone-diag',{diag})).status,200);b.time(1250);
+  const ph=(await b.post('/api/warmup-results',{admin:b.host.admin})).phone[0];assert.deepEqual({...ph,at:undefined,ageMs:undefined},{...diag,at:undefined,ageMs:undefined});assert.equal(ph.ageMs,150);
+  assert.equal((await b.phone('/api/phone-diag',{diag:{x:'y'.repeat(1600)}})).status,400,'borné à 1 500 caractères');assert.equal((await b.phone('/api/phone-diag',{diag:{x:'y'.repeat(2100)}})).status,413,'limite générale du serveur (2 048 octets)');
+  assert.equal((await off.phone('/api/phone-diag',{diag})).status,404);
+ }finally{await b.close();await off.close();}
+});
+test('P0 (téléphone) : bilan envoyé toutes les 3 s même journal coupé, avec version, journal, horloge, cadences, âge de l’orientation et compteurs',async()=>{
+ const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
+ for(const k of ["fetch('/api/phone-diag'","buildOk:","journal:!!session.intentObservation?.enabled","clock:!!clockNow()","motion:motionCount","orientation:orientationCount","orientationAgeMs:","peak:racketPeak.stats()","},3000);"])assert.ok(js.includes(k),k);
 });

@@ -72,7 +72,7 @@ test('Échauffement : étiquette sans effet sur le jeu (même réponse, même é
   assert.deepEqual(await a.phone('/api/swing',payload),await c.phone('/api/swing',payload));
   const {training:ta,...ga}=a.app.g,{training:tc,...gc}=c.app.g;assert.deepEqual(ga,gc);const {warmup,...rest}=ta;assert.equal(warmup,'lob');assert.deepEqual(rest,tc);
   for(const bad of [{warmup:'volley'},{warmup:'lob',ball:false},{warmup:'lob',contact:{D:0}}])assert.equal((await practice(a,bad)).status,400,JSON.stringify(bad));
-  assert.deepEqual(await off.post('/api/warmup-results',{admin:off.host.admin}),{status:200,enabled:false,warmup:null,racket:null});
+  assert.deepEqual(await off.post('/api/warmup-results',{admin:off.host.admin}),{status:200,enabled:false,warmup:null,racket:null,phone:[null,null]});
  }finally{await a.close();await c.close();await off.close();}
 });
 test('Échauffement : une frappe que le journal ne peut pas relier reste COMPTÉE (inconnue pour les trois méthodes), jamais oubliée',async()=>{
