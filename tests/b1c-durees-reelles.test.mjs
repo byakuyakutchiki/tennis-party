@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inferReturnIntent } from '../public/return-intent.js';
 import {positionEvidence,faceEvidence,classifyPosition,classifyFace,EARLY_LIMITS} from '../public/intent-early.js';
+import {evaluateObservedReturn} from '../return-observation-eval.mjs';
 
 export const REAL_SPANS=[480,199,300,244,602,118,49,211],CAMERA_LAG=70,PHONE_LAG=20;
 const scope=(slot=0)=>({sessionId:'session-test',matchId:'match-test',gripId:'grip-test',slot});
@@ -77,4 +78,20 @@ test('B1c hypothèses de classement (NON validées) : ce que donneraient les seu
   if(classifyPosition(positionEvidence(g).metrics)===kind)tally.position++;if(classifyFace(faceEvidence(g).metrics)===kind)tally.face++;}
  console.log('[B1c hypothèses] banc synthétique, seuils provisoires : position '+tally.position+'/'+n+' · face '+tally.face+'/'+n+' — indicatif, pas une validation (face : inclinaison fixée par construction du banc, donc circulaire ; position : banc non géométrique pour la cuillère)');
  assert.ok(tally.position>=0&&tally.face>=0);
+});
+
+// ---- Branchement dans le journal passif (evaluateObservedReturn → stats.last.early / stats.early) ----
+const event=g=>({ticket:g.ticket,at:g.decision.at,passSeq:g.ticket.passSeq,acceptedSeq:g.ticket.passSeq+1,incoming:g.ball,kind:'return'});
+test('B1c journal passif : les deux indices sont journalisés à côté de B1a, sans changer son verdict ni sa qualité',()=>{
+ for(const span of REAL_SPANS)for(const kind of KINDS)for(const slot of [0,1])for(const at of [1000+span,1000+span+100]){
+  const g=gesture(kind,span,at,{slot}),r=evaluateObservedReturn(event(g),g.history,g.features),b1a=inferReturnIntent(g);
+  assert.equal(r.intent,b1a.intent);assert.equal(r.reason,b1a.reason,'verdict B1a inchangé');
+  assert.equal(r.early.position.reason,'measured');assert.equal(r.early.face.reason,'measured');
+  assert.ok(['lob','drive','smash'].includes(r.early.face.candidate)&&['lob','drive','smash'].includes(r.early.position.candidate));
+  for(const k of ['position','face'])assert.ok(!('q' in r.early[k])&&!('wrist' in r.early[k])&&!('requestId' in r.early[k]),'résumé scalaire seulement');}
+});
+test('B1c journal passif : perte explicite caméra / téléphone → inconnu, jamais deviné',()=>{
+ const g=gesture('drive',300,1300);g.history.arm.push({t:1250,received:1290,lost:true});g.history.racket.push({t:1280,received:1290,lost:true});
+ const r=evaluateObservedReturn(event(g),g.history,g.features);
+ assert.deepEqual(r.early.position,{reason:'camera_lost',candidate:null});assert.deepEqual(r.early.face,{reason:'phone_lost',candidate:null});
 });

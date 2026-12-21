@@ -24,7 +24,7 @@ const equalFeatures=(a,b)=>['startAt','peakAt','throughAt','uncertainty','peakAc
 const duration=(end,start)=>fin(end)&&fin(start)?Math.round((end-start)*1000)/1000:null;
 export function createIntentTransport(g,{eligible=()=>true}={}){
  let epoch,scope=null,grip=null,bodyKey=null,hand=null,history,requests,observer,scheduled=false,closed=false;
- const pending=[],stats={returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,conflicts:{arm:0,racket:0,anchor:0,features:0},reasons:{},last:null};
+ const pending=[],earlyTally=()=>({measured:0,unknown:0,candidates:{lob:0,drive:0,smash:0},reasons:{}}),stats={early:{position:earlyTally(),face:earlyTally()},returns:0,unlinked:0,known:0,captureBacked:0,unknown:0,dropped:0,conflicts:{arm:0,racket:0,anchor:0,features:0},reasons:{},last:null};
  // Seal evidence immediately after launch, BEFORE later packets (even at equal clocks).
  function collect(){
   if(!observer)return;
@@ -48,8 +48,10 @@ export function createIntentTransport(g,{eligible=()=>true}={}){
    if(r.intent){stats.known++;if(r.quality?.status==='bracketed'&&r.quality.last!==null)stats.captureBacked++;}
    else stats.unknown++;
    stats.reasons[r.reason]=(stats.reasons[r.reason]??0)+1;
+   // 0172-C : comptage passif des deux indices précoces, à côté de B1a (hypothèses non validées, aucun effet sur le jeu).
+   for(const k of ['position','face']){const x=r.early?.[k],t=stats.early[k];if(!x)continue;if(x.candidate){t.measured++;t.candidates[x.candidate]++;}else{t.unknown++;t.reasons[x.reason]=(t.reasons[x.reason]??0)+1;}}
    // Aggregate and timing-only summary. No request/identity/raw camera/quaternion data.
-   stats.last={kind:e.kind,intent:r.intent,reason:r.reason,
+   stats.last={kind:e.kind,intent:r.intent,reason:r.reason,early:r.early??null,
     featureStage:!f?'missing':f.lost?'conflict':f.partial?'partial':f.provisional?'provisional':'final',
     featureSpanMs:duration(f?.throughAt,f?.startAt),peakSpanMs:duration(f?.peakAt,f?.startAt),quality:r.quality?{
     status:r.quality.status,bracketMs:r.quality.bracketMs,exactPeak:r.quality.exactPeak,lastAgeMs:r.quality.lastAgeMs,lastReceiveAgeMs:r.quality.lastReceiveAgeMs}:null};

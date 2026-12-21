@@ -25,7 +25,7 @@ const ballHeightAt=(ball,dtMs)=>{const t=-dtMs/1000;return Math.max(0,(ball.z+(b
 export function positionEvidence(input,L=EARLY_LIMITS){
  const c=context(input);if(!c)return unknown('invalid_input');
  const arm=received(input.history.arm,c.at),racket=received(input.history.racket,c.at),anchor=received(input.history.anchor,c.at);
- const last=arm.at(-1);if(!last)return unknown('no_camera_frame');
+ const last=arm.at(-1);if(!last)return unknown('no_camera_frame');if(last.lost)return unknown('camera_lost');
  const age=c.at-last.t;if(age>L.maxCameraAgeMs)return unknown('camera_frame_too_old');
  const r=racketAt(last.t,{arm,racket,anchor,side:c.dir,now:c.at,params:CONTACT_DEFAULTS});
  if(!r.geo)return unknown('racket_not_observed:'+r.missing);
@@ -34,7 +34,7 @@ export function positionEvidence(input,L=EARLY_LIMITS){
 }
 export function faceEvidence(input,L=EARLY_LIMITS){
  const c=context(input);if(!c)return unknown('invalid_input');
- const last=received(input.history.racket,c.at).filter(s=>s.timed===true).at(-1);if(!last)return unknown('no_phone_orientation');
+ const last=received(input.history.racket,c.at).at(-1);if(!last)return unknown('no_phone_orientation');if(last.lost)return unknown('phone_lost');if(last.timed!==true)return unknown('phone_untimed');
  const age=c.at-last.t;if(age>L.maxPhoneAgeMs)return unknown('phone_orientation_too_old');
  const axes=racketAxes(last.q,c.dir);if(!axes)return unknown('invalid_orientation');
  // Useful face = the one turned toward the net (court depth: the net is at -dir·z from the player, see courtPoint).
