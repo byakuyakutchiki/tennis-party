@@ -148,7 +148,7 @@ test('0177-G lot 1 : le départ réel d’une frappe gardée lui est attribué (
 });
 test('0177-G lot 1 (téléphone) : version chargée affichée ; rechargement UNE fois par version, hors partie et hors enregistrement',async()=>{
  const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
- assert.ok(js.includes("import {LOADED_BUILD} from './build.js';"));
+ assert.ok(js.includes("import {LOADED_BUILD} from '/build.js';"));
  assert.ok(js.includes("if(session||rec.state().on)return;"),'jamais en partie ni pendant un enregistrement');
  assert.ok(js.includes("sessionStorage.getItem('tp-reloaded-for')===id)return;sessionStorage.setItem('tp-reloaded-for',id);location.reload();"),'une seule fois par version');
  assert.ok(js.includes("reloadIfStale();}")&&js.includes('setTimeout(reloadIfStale,0);'),'à la reconnexion et à l’ouverture');

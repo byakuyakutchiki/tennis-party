@@ -17,7 +17,8 @@ function sendPeak(r){peakCount.computed++;const clock=clockNow();if(!session||!c
 const strokes=createStrokeFeatures();let heading=null,grip=null,gripEpoch=0;
 const candidate=()=>$('detector').value==='candidate';
 import {createRacketPeak} from './racket-peak.js';
-import {LOADED_BUILD} from './build.js';
+// Module GÉNÉRÉ par le serveur (pas un fichier de public/) : chemin absolu, hors du contrôle A0 des fichiers servis à l'identique.
+import {LOADED_BUILD} from '/build.js';
 import {pinFromHash,sessionLost} from './join.js';
 // Version proof: the build seen at load is this page's; a different one later (server switched) asks for a reload.
 {let first=null;const check=()=>fetch('/api/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{const b=h.build;if(!b)return;first??=b.id;document.getElementById('buildInfo').textContent='version '+b.version+' · '+b.commit+(b.dirty?' (modifiée)':'');document.getElementById('staleBanner').hidden=b.id===first;}).catch(()=>{});check();setInterval(check,5000);}
