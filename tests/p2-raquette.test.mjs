@@ -98,15 +98,20 @@ test('P2.0 journal (vraies routes) : rapport relié à la frappe, côté/trajet/
   assert.equal((await b.phone('/api/swing',{at:1000,clock,requestId:rid,intentFeatures:b.feature(),aim:.2,power:.7})).reason,'return');
   b.time(1040);b.app.tick();// un tick : l'état de la balle avant le pic est connu du journal
   const before=structuredClone(b.app.g);b.time(1100);
-  assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1060),clock})).status,200);
+  {const a=await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1060),clock});assert.equal(a.status,200);assert.equal(a.admitted,true);assert.equal(a.reason,'admis');}
   assert.deepEqual(b.app.g,before,'le rapport ne change rien au jeu');
   const r=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;
   assert.equal(r.gestures,1);assert.deepEqual(r.side,{'coup droit':1});assert.deepEqual(r.path,{'monte':1});assert.equal(r.headKmh.median,30);
   assert.equal(r.medianMs.peakToReceive,40);assert.equal(r.medianMs.arrivalToPeak,60);assert.deepEqual(r.swing,{return:1});assert.notDeepEqual(r.windowAtPeak,{inconnu:1},'fenêtre au pic lue sur l’état réel');assert.ok(!JSON.stringify(r).includes(rid));
-  b.time(1130);await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1070,{headSpeed:-1}),clock});
-  b.time(1160);await b.phone('/api/racket-peak',{requestId:'ffffffffffffffff',report:report('ffffffffffffffff',1070),clock});
-  b.time(1170);await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1070),clock});// < 20 ms : ignoré (cadence bornée)
-  const r2=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;assert.equal(r2.reports,3);assert.equal(r2.invalid,1);assert.equal(r2.unlinked,1);assert.equal(r2.gestures,1);
+  const why=async(t,r)=>{b.time(t);return (await b.phone('/api/racket-peak',{requestId:r.requestId,report:r,clock})).reason;};
+  assert.equal(await why(1130,report(rid,1070,{headSpeed:-1})),'invalide');
+  assert.equal(await why(1160,report('ffffffffffffffff',1070)),'non_relié');
+  b.time(1170);assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1070),clock})).reason,'cadence','< 20 ms');
+  assert.equal(await why(1200,report(rid,1070,{timed:false})),'non_daté');
+  assert.equal(await why(1230,report(rid,1070)),'ordre','seq 1 déjà admis');
+  assert.equal(await why(1800,report(rid,1100,{seq:2})),'tardif','pic vieux de 700 ms');
+  assert.equal(await why(1830,report(rid,1810,{seq:3,armedAt:1700})),'admis','pic plus fort et frais du même geste');
+  const r2=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;assert.equal(r2.reports,7);assert.equal(r2.invalid,1);assert.equal(r2.unlinked,1);assert.equal(r2.untimed,1);assert.equal(r2.outOfOrder,1);assert.equal(r2.stale,1);assert.equal(r2.peak,2);assert.equal(r2.gestures,1);
  }finally{await b.close();}
 });
 test('P2.0 journal coupé (par défaut) : route inexistante, aucun bilan',async()=>{
@@ -118,6 +123,34 @@ test('P2.0 téléphone : suivi armé à l’envoi, nourri par chaque mesure avec
  const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
  assert.ok(js.includes('strokes.tag(rid);racketPeak.arm(rid,at,intentDetectTimed);'));
  assert.ok(js.includes('orientation:current&&Math.abs(at-current.t)<=60?current:null'));
- assert.ok(js.includes('if(pk&&session?.intentObservation?.enabled)sendPeak(pk);'));
+ assert.ok(js.includes('if(pk)sendPeak(pk);')&&js.includes("if(!session.intentObservation?.enabled){peakCount.last='journal coupé'"),'envoyé seulement si le journal est actif, sinon compté avec sa raison');
  assert.ok(js.includes('function stopMotion(){racketPeak.reset();'));
+});
+
+test('0177-G lot 1 : /build.js = version du code chargé, identique à /api/health ; journal inéligible pendant un enregistrement téléphone',async()=>{
+ const b=await bench();
+ try{const port=b.app.server.address().port,js=await (await fetch('http://127.0.0.1:'+port+'/build.js')).text(),h=await (await fetch('http://127.0.0.1:'+port+'/api/health')).json();
+  const m=/^export const LOADED_BUILD=(.*);$/.exec(js);assert.ok(m,js);assert.deepEqual(JSON.parse(m[1]),h.build);
+  await b.setup();b.ball();b.time(1000);await b.phone('/api/swing',{at:1000,clock,requestId:rid,intentFeatures:b.feature(),aim:0,power:.5});
+  assert.equal((await b.phone('/api/rec',{on:true})).status,200);b.time(1100);
+  assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,1060),clock})).reason,'inéligible');
+ }finally{await b.close();}
+});
+test('0177-G lot 1 : le départ réel d’une frappe gardée lui est attribué (coup suivant du même passage), jamais un autre coup',async()=>{
+ const b=await bench();
+ try{await b.setup();b.ball(190);b.time(1000);
+  assert.equal((await b.phone('/api/swing',{requestId:rid,at:1000,clock,aim:0,power:.5,intentFeatures:null})).reason,'held');
+  for(let n=1;n<=12&&!b.app.g.strokes[0];n++){b.time(1000+n*25);await b.arm(1000+n*25);b.app.tick();}
+  const rel=b.app.g.strokes[0];assert.equal(rel?.kind,'return');b.time(rel.at+60);
+  assert.equal((await b.phone('/api/racket-peak',{requestId:rid,report:report(rid,rel.at+20),clock})).reason,'admis');
+  const r=(await b.post('/api/warmup-results',{admin:b.host.admin})).racket;assert.equal(r.medianMs.releaseToPeak,20);assert.deepEqual(r.swing,{held:1});
+ }finally{await b.close();}
+});
+test('0177-G lot 1 (téléphone) : version chargée affichée ; rechargement UNE fois par version, hors partie et hors enregistrement',async()=>{
+ const {readFileSync}=await import('node:fs'),js=readFileSync(new URL('../public/controller.js',import.meta.url),'utf8');
+ assert.ok(js.includes("import {LOADED_BUILD} from './build.js';"));
+ assert.ok(js.includes("if(session||rec.state().on)return;"),'jamais en partie ni pendant un enregistrement');
+ assert.ok(js.includes("sessionStorage.getItem('tp-reloaded-for')===id)return;sessionStorage.setItem('tp-reloaded-for',id);location.reload();"),'une seule fois par version');
+ assert.ok(js.includes("reloadIfStale();}")&&js.includes('setTimeout(reloadIfStale,0);'),'à la reconnexion et à l’ouverture');
+ assert.ok(js.includes("'Raquette : version téléphone '"),'contrôle visible');
 });
