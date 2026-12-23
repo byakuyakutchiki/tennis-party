@@ -17,12 +17,23 @@ export const courtPoint=(x,y,z=0)=>[(y-270)/40,z/40,(480-x)/40];
 // keeps actual left/right motion apparent against the fixed court markings.
 // P1.6a: the framing is anchored on the player's DEFAULT position (1 m behind the real baseline), so the
 // player is framed exactly as before; only the court in front of him is longer.
-const HOME=(480-roomBase(0))/40;
+const HOME=(480-roomBase(0))/40,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const frameView=(eye,target,fov,aspect)=>({eye,target,fov,vp:matMul(perspective(fov,aspect,.1,65),lookAt(eye,target))});
+const viewFov=(aspect,base,cap=1.12)=>aspect<1.2?Math.min(cap,base*1.2/aspect):base;
 export function roomView(anchor,side,aspect){
  const cameraX=anchor[0]*.56,depthAnchor=side*HOME+(anchor[2]-side*HOME)*.68,eye=[cameraX,3.05,depthAnchor+side*6.35];
  const target=[cameraX,.10,depthAnchor-side*5];
- const fov=aspect<1.2?Math.min(1.05,.78*1.2/aspect):.78;
- return {eye,vp:matMul(perspective(fov,aspect,.1,65),lookAt(eye,target))};
+ return frameView(eye,target,viewFov(aspect,.78,1.05),aspect);
+}
+// Optional racket-centred immersion. The camera follows a BOUNDED head position, never the phone's roll or normal:
+// world-up stays vertical, a fast swing cannot flip the court, and an outlier cannot send the camera across the court.
+export function racketView(anchor,side,aspect,geo){
+ const head=geo?.head;
+ if(!anchor||!head||![...anchor,...head].every(Number.isFinite)||![1,-1].includes(side)||!(aspect>0))return null;
+ const focus=[anchor[0]+clamp(head[0]-anchor[0],-1.25,1.25),clamp(head[1],.45,2.5),anchor[2]+clamp(head[2]-anchor[2],-1.8,1.2)];
+ const eye=[anchor[0]+(focus[0]-anchor[0])*.72+side*.72,clamp(focus[1]+.48,1.55,2.65),focus[2]+side*1.35];
+ const target=[anchor[0]+(focus[0]-anchor[0])*.35,clamp(focus[1]*.65,.55,1.5),focus[2]-side*4.8];
+ return frameView(eye,target,viewFov(aspect,.86),aspect);
 }
 export function projectPoint(p,vp){
  const q=[...p,1],v=[0,1,2,3].map(r=>q.reduce((n,x,c)=>n+x*vp[c*4+r],0));if(v[3]<=0)return null;
@@ -92,12 +103,28 @@ export function createCourtRenderer(canvas){
   for(const s of [-1,1])box([s*5.7,.52,0],[.045,.52,.045],'#b5c3c6');box([0,.94,0],[5.7,.027,.027],'#e8eede');
   for(let i=0;i<=36;i++)box([-5.7+i*11.4/36,.45,0],[.009,.45,.009],'#92afb6');for(let i=1;i<=6;i++)box([0,i*.135,0],[5.7,.008,.009],'#92afb6');
  }
- const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null,impacts={drawn:0,missed:0};
+ const strokes=[null,null];let lastState=null,receivedAt=0,lastDraw=null,hitSeq,hitFx=null,prevBall=null,impacts={drawn:0,missed:0},cameraPrev=null,cameraAt=-Infinity,cameraLast=null;
+ function presentCamera(desired,aspect,now){
+  // Display-only 90 ms smoothing, shared by eye and target. Long gaps and backward clocks reset rather than extrapolate.
+  if(!cameraPrev||!Number.isFinite(now)||now<cameraAt||now-cameraAt>250)cameraPrev=desired;
+  else{const t=1-Math.exp(-Math.max(0,now-cameraAt)/90),mixVec=(v,w)=>v.map((x,k)=>x+(w[k]-x)*t);
+   cameraPrev=frameView(mixVec(cameraPrev.eye,desired.eye),mixVec(cameraPrev.target,desired.target),cameraPrev.fov+(desired.fov-cameraPrev.fov)*t,aspect);}
+  cameraAt=now;return cameraPrev;
+ }
  // exact (P1.6.4): the state is already AT the instant to show (delayed common view) — no extrapolation at all.
 // lastDraw: the human racket and the ball exactly as handed to drawRacket / the sphere (read back to check an impact).
- function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};const live=Number.isFinite(ballAge)&&!exact;
+ function render(state,{pose=null,tracking=false,hand='right',guide=true,poseMode='skeleton',compact=false,racket=null,viewMode='court',now=performance.now(),ballRadius=BALL_SIZES.visible,exact=false,ballAge=null}={}){lastDraw={racket:null,ball:null};const live=Number.isFinite(ballAge)&&!exact;
   if(gl.isContextLost())return;const w=Math.max(1,Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,1.5))),h=Math.max(1,Math.round(canvas.clientHeight*Math.min(devicePixelRatio||1,1.5)));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(.055,.105,.15,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),{eye,vp}=roomView(anchor,side,w/h);gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
+  const human=state?.aiSlot===0?1:0,side=human===0?1:-1,anchor=courtPoint(state?roomLine(state,human):100,state?.paddles?.[human]??270),aspect=w/h,baseView=roomView(anchor,side,aspect);
+  let desired=baseView,cameraMode='court',cameraReason='';
+  if(viewMode==='racket'){
+   cameraReason=!state||state.placement!=='room'?'partie':!tracking||!pose?'corps':!racket?'orientation':'';
+   if(!cameraReason){const world=(compact?compactAthleteWorld:athleteWorld)(pose,anchor,side),j=hand==='left'?15:16;
+    if(!world?.[j]||!world[j-2])cameraReason='poignet';
+    else{const geo=racketGeometry(world[j],world[j-2],side,state.poses?.[human]?.angle??0,racket);desired=racketView(anchor,side,aspect,geo)??baseView;if(desired===baseView)cameraReason='données';else cameraMode='racket';}}
+  }
+  const {eye,target,fov,vp}=presentCamera(desired,aspect,now);cameraLast={requested:viewMode==='racket'?'racket':'court',mode:cameraMode,reason:cameraReason,eye,target,fov,vp};
+  gl.useProgram(program);gl.uniformMatrix4fv(loc.vp,false,vp);gl.uniform3fv(loc.eye,eye);court(side);if(!state)return null;
   let diagnostic=null;
   if(state!==lastState){lastState=state;receivedAt=now;}
   if(guide&&state.placement==='room'&&tracking){const a=windowBounds(human,state.paddles[human],state),cue=strikeWindow(state,human),c=cue?.status==='in_window'?'#d7f65d':'#62a6a4';line(a.near,a.left,a.near,a.right,c);line(a.far,a.left,a.far,a.right,c);line(a.near,a.left,a.far,a.left,c);line(a.near,a.right,a.far,a.right,c);}
@@ -155,5 +182,5 @@ export function createCourtRenderer(canvas){
    else r.ellipsoid(p,[R,R,R],'#d2f53d');lastDraw.ball={p,radius:R,...(hit?{hit}:{}),...(shape?{shape,stretch}:{})};}
   return diagnostic;
  }
- return {render,lastDraw:()=>lastDraw,impacts:()=>({...impacts})};
+ return {render,lastDraw:()=>lastDraw,camera:()=>cameraLast,impacts:()=>({...impacts})};
 }

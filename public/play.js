@@ -64,6 +64,7 @@ function drawQr(value){if(typeof qrcode!=='function')return;const q=qrcode(0,'M'
 $('solo').onclick=async()=>{try{await post('/api/reset',{mode:'solo',immersive:true});serverLost=true;notice('Solo 3D sélectionné. Connecte le téléphone, active la caméra et calibre ta zone de jeu.');}catch(e){notice(e.message);}};
 // Game view: only the court goes full screen (score, cue, stroke, tracking bar); settings stay outside. Échap pour revenir.
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.querySelector('.arena').requestFullscreen().catch(e=>notice(e.message));
+$('immersiveView').onchange=()=>notice($('immersiveView').checked?'Vue raquette demandée : cadrage rapproché et stabilisé, sans modifier la frappe. Si une source manque, la vue court reprend automatiquement.':'Vue court restaurée.');
 $('chronoStart').onclick=()=>{startMeasure();text('chrono',chronoText());};
 $('feed').onclick=()=>{const why=feedBlock();if(why){notice('Présenter une balle : '+why);return;}post('/api/room-feed').catch(e=>notice(e.message));};
 // P1.4: server-clock samples of ball, racket frame and game context; new timed swings and gestures.
@@ -91,7 +92,7 @@ function queueIntentFrame(sample){
 const contactD=()=>state?.training?.contact&&room()&&compact()?state.training.contact.D:null;
 // Read-only view for the synthetic browser check (displayed ball per frame, counters). Nothing is sent or stored.
 globalThis.tennisView=()=>{const sn=serverNow();let racket=null;if(sn!==null){const T=sn-(contactD()??0),w=hands.sample(T,{maxGap:STRING_GAP_MS}),q=racketSample(rackets,T,{maxGap:STRING_RACKET_AGE_MS});if(w&&q){const g=racketGeometry(w.value.slice(0,3),w.value.slice(3,6),side(),0,racketAxes(q.q,side()));racket={head:g.head,normal:g.v};}}
- return {matchImpacts:renderer?.impacts?.()??{drawn:0,missed:0},frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
+ return {matchImpacts:renderer?.impacts?.()??{drawn:0,missed:0},camera:renderer?.camera?.()??null,frames:viewFrames,violations:view.violations,fallbacks:view.fallbacks,missing:view.missing,impacts:view.impacts??[],accepted:view.accepted??0,shown:view.shown??0,impactMissing:view.impactMissing??0,impactMissed:view.impactMissed??0,bounces:view.bounceFrames??[],bounceStats:view.bounceStats,serverNow:sn,wall:Date.now(),racket};};
 // P1.6b: each incoming ball is checked against the moving string bed once its samples are in (diagnostic only:
 // nothing is sent, stored or used by the game). Tally of this page only, lost at reload.
 const passes=createPassTracker({windowOf:strikeWindow}),stringTally={};let pendingPass=null;
@@ -455,6 +456,8 @@ function updateUi(t){const actual=live(t),c=calibration;let cue='',hit=false;
  else if(state.phase==='finished')cue=state.winner===human()?'MATCH GAGNÉ':'MATCH TERMINÉ';
  else if($('guide').checked){const w=strikeWindow(state,human());if(w?.active){cue={early:'PRÉPARE TON GESTE',late:'BALLE DÉPASSÉE',lateral:'AJUSTE TON PLACEMENT',height:'ATTENDS LA BONNE HAUTEUR',in_window:'FRAPPE !'}[w.status]??'';hit=w.status==='in_window';}}
  text('instruction',cue);$('instruction').classList.toggle('hit',hit);text('tracking',actual?(compact()?'CORPS SUIVI · latéral réel / profondeur fixe':'CORPS SUIVI · placement réel'):state?.placement==='room'&&state.aiSlot===null&&localLive(t)?'CORPS SUIVI · aperçu local':active?(cal?'Suivi en attente / perdu':'Caméra active · zone non calibrée'):'Caméra éteinte');
+ const cv=renderer?.camera?.(),reason={partie:'en attente de la partie',corps:'corps non suivi',orientation:'orientation téléphone absente',poignet:'poignet non visible',données:'données invalides'};
+ text('viewStatus',$('immersiveView').checked?(cv?.mode==='racket'?'Vue raquette · stabilisée':'Vue court · '+(reason[cv?.reason]??'en attente')):'Vue court');
  const i=$('hand').value==='left'?13:14,angle=jointAngle(pose?.[i-2],pose?.[i],pose?.[i+2]);
  const visible=id=>points?.[id]?.visibility>=.65&&points[id].x>=0&&points[id].x<=1&&points[id].y>=0&&points[id].y<=1;
  text('frameStatus',!active?'Caméra arrêtée':(!previousInference||t-previousInference>=250)?'En attente d’une image récente':!compactPoint(points)?'Épaules non visibles : replace ton buste dans le cadre.':!(visible(i)&&visible(i+2))?'Buste suivi · raquette non suivie':'Buste et bras suivis'+(compact()?' · pieds facultatifs':''));
@@ -490,7 +493,7 @@ function loop(t){try{trainingTick();stringCheck();if(lastVisual)visualFps=visual
    if(!f.ball&&state.phase==='playing'){view.missing.balle=(view.missing.balle??0)+1;}}
   // A1: a bounce key frame that cannot be drawn exactly (anchor or pose missing at T_vue) is counted missing, not shown.
   else{if(f.bounce)view.bounceStats.missing++;if(f.impact){view.impactMissing=(view.impactMissing??0)+1;view.impact=null;}if(state?.phase==='playing'){view.fallbacks++;const k=!f.anchor?'ancre':'pose';view.missing[k]=(view.missing[k]??0)+1;}}}
- const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,now:t,ballRadius:radius,exact,
+ const mode=compact()?'skeleton':$('poseMode').value,joints=renderer?.render(renderState,{pose:renderPose,tracking:renderTracking,hand:$('hand').value,guide:$('guide').checked&&D===null,poseMode:mode,compact:compact(),racket:racketAx,viewMode:$('immersiveView').checked?'racket':'court',now:t,ballRadius:radius,exact,
   // P1.8: age of the ball state on the SERVER clock (synchronised), so the match view draws the ball where it is now.
   ballAge:renderState===state&&sn!==null&&Number.isFinite(state?.ballAt)?sn-state.ballAt:null});
  // P1.9b: the sound of the ball on the strings, at the very frame the contact is drawn.
