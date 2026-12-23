@@ -3,7 +3,8 @@ import {createRacketJournal} from './racket-journal.mjs';
 import {headToPower} from './public/intensity-law.js';
 import {createTrials,validId} from './trial.mjs';
 import {strikeWindow} from './public/strike-window.js';
-import {resolveContact,deliverable,separates,CONTACT_DEFAULTS} from './public/contact-resolver.js';
+import {resolveContact,deliverable,separates,racketAt,CONTACT_DEFAULTS} from './public/contact-resolver.js';
+import {solveOutgoing} from './public/outgoing-law.js';
 import {courtPoint} from './public/court3d.js';
 import {roomFresh,launchRoom,roomBase,roomLine,SERVICE_HALF,BALL_SIZES} from './public/room-rules.js';
 import {validFeatures} from './public/stroke-features.js';
@@ -19,7 +20,7 @@ export const BUILD=(()=>{const dir=fileURLToPath(new URL('.',import.meta.url)),g
 // C1 : adresse de la route par défaut (Wi-Fi/Ethernet réel) en tête, avant VPN, VM et WSL. connect() UDP n'envoie aucun paquet.
 export const primaryAddress=()=>new Promise(r=>{const s=dgram.createSocket('udp4');s.on('error',()=>{s.close();r(null);});s.connect(53,'192.0.2.1',()=>{const a=s.address().address;s.close();r(a);});});
 export const orderAddresses=(list,primary)=>[...new Set(list)].sort((a,b)=>(b===primary)-(a===primary));
-export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+100000),tls=null,port=3000,captures=new URL('./captures/',import.meta.url),recBeatMs=25000,intentObservation=false,expIntensity=false,clock={now:()=>performance.now()}}={}){
+export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+100000),tls=null,port=3000,captures=new URL('./captures/',import.meta.url),recBeatMs=25000,intentObservation=false,expIntensity=false,expFace=false,clock={now:()=>performance.now()}}={}){
  // Étape 1 (0122-C/0123-G): ONE clock for the whole server — routes, ticks, trace, trials, freshness. Default: the wall
  // clock, unchanged. A test may inject {now, manual:true}: then no timer runs and app.tick() advances the game explicitly.
  const nowMs=()=>clock.now();
@@ -83,6 +84,7 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   diagPush('swings',{requestId:c.requestId,slot:h,reason,status:null,arrival:r1(c.arrival),detect:r1(c.detect),uncertainty:c.uncertainty,contact:{t:Number.isFinite(extra.t)?r1(extra.t):null,assisted:!!extra.assisted}});
   traceEvent({kind:'contact',...dec});
  }
+ const headVelocityAt=(r,args,now)=>{const p={...CONTACT_DEFAULTS,...args.params},o={arm:args.arm,racket:args.racket,anchor:args.anchor,side:args.side,now,params:p},a=racketAt(r.t-p.velocityMs,o),b=racketAt(r.t+p.velocityMs,o);return a.missing||b.missing?null:b.geo.head.map((x,k)=>(x-a.geo.head[k])*1000/(2*p.velocityMs));};
  function contactResolve(now){
   if(!contactOn())return;const h=1-g.aiSlot,side=h===0?1:-1,{D,margin}=g.training.contact,radius=g.training.contact.radius??BALL_SIZES.visible;
   for(const c of [...contact.candidates]){
@@ -92,6 +94,8 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
    // itself after `wait`), then judge; a contact found that late is never applied.
    if(c.epoch!==contact.epoch){const r=resolveContact({...args,now});if(r.status==='pending')continue;contactDecide(c,r.status==='contact'?'late':r.status,now,{t:r.t,reasons:r.reasons,...(Number.isFinite(r.minDistance)?{minDistance:Math.round(r.minDistance*1000)/1000}:{})});continue;}
    const r=resolveContact({...args,now});
+   // P3 lot 3 (TP_EXP_FACE) : vitesse de la tête AU CONTACT, mêmes données et même instant que la décision (jamais une image arrivée après).
+   if(expFace===true&&r.status==='contact')r.headVelocity=headVelocityAt(r,args,now);
    if(r.status==='pending')continue;
    if(r.status!=='contact'){contactDecide(c,r.status,now,{t:r.t,reasons:r.reasons,...(Number.isFinite(r.minDistance)?{minDistance:Math.round(r.minDistance*1000)/1000}:{})});continue;}
    // The game state represents the LAST TICK (`last`), not this instant: a contact after it waits for the next tick.
@@ -105,11 +109,14 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   if(!deliverable(r.t,tDec,D,CONTACT_DEFAULTS.delta)){contactDecide(c,'late',tDec,{t:r.t});return;}
   // 0138-G: never a replay through an interval the server only partly simulated (capped) either.
   if(c.epoch!==contact.epoch||g.phase!=='playing'||g.ball.bounces!==r.ball.bounces||contact.ball.some(b=>b.t>r.t&&(b.epoch!==c.epoch||b.bounces!==r.ball.bounces||b.capped))){contactDecide(c,'discontinuity',tDec,{t:r.t});return;}
-  const probe={ball:{...r.ball,hitter:g.ball.hitter},phase:'playing'};launchRoom(probe,h,c.aim,c.power,'return');
+  // P3 lot 3 (TP_EXP_FACE) : sortie selon la face et le geste au contact ; refus explicite, jamais de repli silencieux sur la loi visée/puissance.
+  const face=expFace===true?solveOutgoing({ball:r.ball,normal:r.normal,headVelocity:r.headVelocity,slot:h,power:c.power}):null;
+  if(face&&!face.ok){contactDecide(c,face.reason==='données'?'unobservable':'angle',tDec,{t:r.t,reasons:['loi de la face : '+face.reason]});return;}
+  const probe={ball:{...r.ball,hitter:g.ball.hitter},phase:'playing'};if(face)probe.ball={...probe.ball,...face.velocity,bounces:0,hitter:h};else launchRoom(probe,h,c.aim,c.power,'return');
   if(!separates(r,probe.ball)){contactDecide(c,'angle',tDec,{t:r.t});return;}
   // Accepted: the ball restarts from ITS OWN CENTRE at t_c with the current launch law (lot A); the same integrator as every
   // tick brings it to the state time. Never a second tick: the incoming path after t_c is replaced, not added to.
-  g.ball={...r.ball,hitter:g.ball.hitter};launchRoom(g,h,c.aim,c.power,'return');const start={...g.ball};
+  g.ball={...r.ball,hitter:g.ball.hitter};if(face){g.ball={...g.ball,...face.velocity,bounces:0,hitter:h};g.phase='playing';}else launchRoom(g,h,c.aim,c.power,'return');const start={...g.ball};
   // A1 (0136-G §2): the new path gets its epoch BEFORE the replay, so whatever the replay produces belongs to it.
   contact.epoch++;
   contact.ball.push({t:r.t,x:start.x,y:start.y,z:start.z,vx:start.vx,vy:start.vy,vz:start.vz,bounces:start.bounces,hitter:start.hitter,phase:'playing',epoch:contact.epoch});
@@ -120,7 +127,7 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
   // 0117-G: exact centre and instant (no 2.5 mm rounding), plus the bed geometry the server judged at t_c (court metres)
   // — a REFERENCE for checking the drawn frame, never used to move the drawn racket.
   const R5=a=>a.map(x=>Math.round(x*1e5)/1e5);
-  g.contactEvent={seq:++contact.seq,t:r.t,x:start.x,y:start.y,z:start.z,vx:start.vx,vy:start.vy,vz:start.vz,epoch:contact.epoch,assisted:r.assisted,face:r.face,radius:g.training.contact.radius??BALL_SIZES.visible,ref:{head:R5(r.geo.head),u:R5(r.geo.u),axis:R5(r.geo.axis),v:R5(r.geo.v)}};
+  g.contactEvent={seq:++contact.seq,t:r.t,x:start.x,y:start.y,z:start.z,vx:start.vx,vy:start.vy,vz:start.vz,epoch:contact.epoch,assisted:r.assisted,face:r.face,radius:g.training.contact.radius??BALL_SIZES.visible,ref:{head:R5(r.geo.head),u:R5(r.geo.u),axis:R5(r.geo.axis),v:R5(r.geo.v)},...(face?{law:{kind:'face',azimuthDeg:Math.round(face.azimuthDeg*10)/10,elevationDeg:Math.round(face.elevationDeg*10)/10,clamped:face.clamped}}:{})};
   // Other open candidates of the same pass (a second stroke) are closed as duplicates — never the accepted one itself.
   for(const o of [...contact.candidates])if(o!==c)contactDecide(o,'duplicate',tDec);
   contactDecide(c,'contact',tDec,{t:r.t,assisted:r.assisted,headToward:Math.round(r.headToward*100)/100,epoch:contact.epoch});
@@ -274,6 +281,6 @@ export function createApp({pin=String(randomBytes(4).readUInt32BE()%900000+10000
 // stall a non-ballistic (unjudgeable) interval. tickRoom integrates in 1/120 s sub-steps either way.
 const from=contactOn()&&feedAt>last?feedAt:last,simDt=Math.min((now-from)/1000,g.training?.contact?0.2:0.05),capped=(now-from)-simDt*1000>1;observe('anchor',now);tick(g,simDt,now,from);observe('schedule');racketJ?.tick(now,g);if(capped&&contactOn())cappedAt=now;contactTrack(now,capped);last=now;if(trace){const b=g.ball;const tr=trials.context();trace.samples.push({t:r1(now),b:[r1(b.x),r1(b.y),r1(b.vx),r1(b.vy)],p:g.paddles.map(r1),ph:g.phase,pl:g.placement,...(g.placement==='room'?{z:r1(b.z),vz:r1(b.vz),depths:g.depths.map(r1)}:{}),...(tr??{})});if(now-trace.t0>=(tr?(['preflight','settling'].includes(tr.phase)?2000:20000):10000))traceFlush();if(now-trace.started>20*60e3){traceStop();console.log('[trace] arrêt automatique après 20 min');}else if(now-trace.beat>15000){traceStop();console.log('[trace] arrêt : plus de signe de vie de la fenêtre caméra depuis 15 s');}}broadcast();};const timer=clock.manual?null:setInterval(step,33);timer?.unref();server.on('close',()=>{if(timer)clearInterval(timer);traceStop();observe('close');});return {server,handler,g,pin,contact,...(intentObservation===true?{intentStats:()=>obs?observe('stats'):{disabled:true,fault:obsFault}}:{}),...(clock.manual?{tick:step}:{}),close:()=>{for(const s of streams)s.end();server.close();}};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const port=Number(process.env.PORT||3000);if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT invalide');const tls=process.env.TLS_KEY&&process.env.TLS_CERT?{key:readFileSync(process.env.TLS_KEY),cert:readFileSync(process.env.TLS_CERT)}:null;const app=createApp({port,tls,...(process.env.TP_INTENT_OBS==='1'?{intentObservation:true}:{}),...(process.env.TP_EXP_INTENSITY==='1'?{expIntensity:true}:{}),...(process.env.CAPTURES_DIR?{captures:pathToFileURL(resolve(process.env.CAPTURES_DIR)+sep)}:{})});app.server.on('error',e=>{console.error(e.code,e.message);process.exitCode=1;});app.server.listen(port,'0.0.0.0',()=>console.log(`${tls?'Manettes':'Écran'} : ${tls?'https':'http'}://localhost:${port} | code : ${app.pin}`));
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const port=Number(process.env.PORT||3000);if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT invalide');const tls=process.env.TLS_KEY&&process.env.TLS_CERT?{key:readFileSync(process.env.TLS_KEY),cert:readFileSync(process.env.TLS_CERT)}:null;const app=createApp({port,tls,...(process.env.TP_INTENT_OBS==='1'?{intentObservation:true}:{}),...(process.env.TP_EXP_INTENSITY==='1'?{expIntensity:true}:{}),...(process.env.TP_EXP_FACE==='1'?{expFace:true}:{}),...(process.env.CAPTURES_DIR?{captures:pathToFileURL(resolve(process.env.CAPTURES_DIR)+sep)}:{})});app.server.on('error',e=>{console.error(e.code,e.message);process.exitCode=1;});app.server.listen(port,'0.0.0.0',()=>console.log(`${tls?'Manettes':'Écran'} : ${tls?'https':'http'}://localhost:${port} | code : ${app.pin}`));
 // C7 : en HTTPS, l'écran du PC reste en HTTP sur 127.0.0.1 (port+1), joignable par ce seul PC : pas d'alerte de certificat sur la TV, aucun port réseau en plus.
 if(tls)http.createServer(app.handler).listen(port+1,'127.0.0.1',()=>console.log(`Écran : http://localhost:${port+1}`));}
