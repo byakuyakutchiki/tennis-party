@@ -66,4 +66,50 @@ test('contrôle visible en plein écran, coupé par défaut, et câblé uniqueme
  assert.match(html,/<input id="immersiveView" type="checkbox"> Vue raquette/);assert.doesNotMatch(html,/id="immersiveView" type="checkbox" checked/);
  assert.match(html,/id="viewStatus"/);assert.ok(play.includes("viewMode:$('immersiveView').checked?'racket':'court'"));
  assert.ok(play.includes("$('immersiveView').onchange="),'le contrôle a une action');
+ assert.ok(play.includes('racketAx,racketTrusted,viewMode:'),'la confiance de provenance est séparée de la géométrie dessinée');
+ assert.ok(play.includes('racketAx=q?racketAxes(q.q,side()):null;racketTrusted=qOk;'),'une provenance non fiable ne pilote pas la caméra différée');
+ assert.ok(play.includes('racketViewUnavailable')&&play.includes("webglcontextlost"),'perte WebGL : option explicitement indisponible');
+ assert.ok(play.includes("document.exitFullscreen():document.querySelector('.arena').requestFullscreen();pending?.catch?."),'les deux promesses du plein écran sont contenues');
+});
+
+test('entrées malformées : aucun NaN, repli court et raquette avant-bras historique',()=>{
+ globalThis.devicePixelRatio=1;try{
+  for(const aspect of [0,-1,NaN,Infinity])assert.equal(racketView([0,0,11.875],1,aspect,{head:[0,1,11]}),null);
+  assert.equal(racketView({},1,16/9,{head:[0,1,11]}),null);assert.equal(roomView([0,0,11.875],1,Infinity),null);
+  const invalid=[null,{}, {shaft:null,normal:[1,0,0]}, {shaft:[NaN,0,1],normal:[1,0,0]}, {shaft:[0,0,0],normal:[1,0,0]}, {shaft:[1,0,0],normal:[2,0,0]}];
+  for(const racket of invalid){const s=scene(),r=court();assert.doesNotThrow(()=>renderCourt(r,s,{viewMode:'racket',racket}));
+   assert.equal(r.camera().mode,'court');assert.equal(r.camera().reason,'orientation');assert.ok([...r.camera().eye,...r.camera().target,...r.camera().vp].every(Number.isFinite));
+   assert.deepEqual(Object.keys(r.lastDraw()),['racket','ball']);assert.equal(r.lastDraw().racket.orient,null,'le dessin retombe sur l’avant-bras sans propager les axes invalides');}
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('vue différée : orientation dessinée conservée, mais provenance non fiable interdite à la caméra',()=>{
+ globalThis.devicePixelRatio=1;try{const s=scene(),r=court();renderCourt(r,s,{viewMode:'racket',racketTrusted:false,exact:true,now:1000});
+  assert.equal(r.camera().requested,'racket');assert.equal(r.camera().mode,'court');assert.equal(r.camera().reason,'orientation');
+  assert.equal(r.lastDraw().racket.orient,s.orient,'le tamis historique reste dessiné avec la même orientation');
+  renderCourt(r,s,{viewMode:'racket',racketTrusted:true,exact:true,now:1016});assert.equal(r.camera().mode,'racket','reprise dès que la provenance redevient fiable');
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('horloges NaN/infinies et état caméra corrompu : recalage fini puis reprise',()=>{
+ globalThis.devicePixelRatio=1;try{const s=scene(),r=court(),move=()=>{s.pose={...s.pose,16:{...s.pose[16],x:s.pose[16].x+.2}};},desired=()=>{const world=compactAthleteWorld(s.pose,s.anchor,s.side);return racketView(s.anchor,s.side,16/9,racketGeometry(world[16],world[14],s.side,0,s.orient)).eye;};
+  renderCourt(r,s,{viewMode:'racket'});let at=1000;
+  for(const now of [NaN,Infinity,-Infinity]){move();assert.doesNotThrow(()=>renderCourt(r,s,{viewMode:'racket',now}));assert.deepEqual(r.camera().eye,desired());assert.ok(r.camera().vp.every(Number.isFinite));at+=16;renderCourt(r,s,{viewMode:'racket',now:at});assert.deepEqual(r.camera().eye,desired());}
+  r.camera().eye[0]=NaN;move();renderCourt(r,s,{viewMode:'racket',now:at+16});assert.deepEqual(r.camera().eye,desired(),'une référence de caméra altérée est détectée et remplacée');
+  renderCourt(r,s,{viewMode:'racket',now:1000});assert.deepEqual(r.camera().eye,desired(),'une horloge rétrograde recale sans extrapoler');
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('changement J1/J2 : aucune interpolation d’un bout du terrain à l’autre',()=>{
+ globalThis.devicePixelRatio=1;try{const a=scene(0),b=scene(1),r=court(),expected=s=>{const world=compactAthleteWorld(s.pose,s.anchor,s.side);return racketView(s.anchor,s.side,16/9,racketGeometry(world[16],world[14],s.side,0,s.orient)).eye;};
+  renderCourt(r,a,{viewMode:'racket',now:1000});renderCourt(r,b,{viewMode:'racket',now:1016});assert.deepEqual(r.camera().eye,expected(b));
+  renderCourt(r,a,{viewMode:'racket',now:1032});assert.deepEqual(r.camera().eye,expected(a));
+ }finally{delete globalThis.devicePixelRatio;}
+});
+
+test('dimensions invalides et perte de contexte : sortie sûre, sans matrice invalide',()=>{
+ globalThis.devicePixelRatio=Infinity;try{let lost=false;const lossGl=new Proxy({}, {get(o,k){if(k==='isContextLost')return ()=>lost;return gl[k];}});
+  const canvas={getContext:()=>lossGl,clientWidth:NaN,clientHeight:0},r=createCourtRenderer(canvas),s=scene();assert.doesNotThrow(()=>renderCourt(r,s,{viewMode:'racket'}));
+  assert.equal(canvas.width,960);assert.equal(canvas.height,540);assert.ok(r.camera().vp.every(Number.isFinite));lost=true;assert.doesNotThrow(()=>renderCourt(r,s,{viewMode:'racket',now:1016}));assert.deepEqual(Object.keys(r.lastDraw()),['racket','ball']);
+ }finally{delete globalThis.devicePixelRatio;}
 });
